@@ -67,9 +67,16 @@ def _public(text):
 
 
 def _words(text):
-    """Free text people or the AI wrote: only absolute and repo paths lose their folders (app.public_words)."""
+    """Free text people or the AI wrote: every path loses its folders, other slashes stay (app.public_words)."""
     from .app import public_words  # lazy: app imports this module
     return public_words(text) if isinstance(text, str) else text
+
+
+def _rule_words(text):
+    """A rule's note or sentence, which the page sends back as shown: only absolute paths and repo paths ending in a
+    file name lose their folders (app.public_rule_words)."""
+    from .app import public_rule_words  # lazy: app imports this module
+    return public_rule_words(text) if isinstance(text, str) else text
 
 
 def served(path: str | None) -> str | None:
@@ -260,15 +267,17 @@ def _text_words(stray: dict | None) -> dict | None:
     return {"ok": stray.get("result") == "pass", "found": found, "words": words}
 
 
-def _logo_words(logo: dict | None) -> list[dict]:
+def _logo_words(verdict: dict | None) -> list[dict]:
+    """Each decoration of a logo check in plain words, by the gate's rule (logo.decoration_passed): a size or ink
+    never measured is a fault even with no reason code (a check from before verify failed those)."""
     out = []
-    for d in (logo or {}).get("decorations") or []:
-        faults = [code_words(c) for c in d.get("codes") or []]
+    for d in (verdict or {}).get("decorations") or []:
+        faults = [code_words(c) for c in [*(d.get("codes") or []), *logo.unmeasured_codes(d)]]
         if not d.get("found"):
             words = f"No logo found on the {d.get('placement')}"
         else:
             words = "The logo matches" if not faults else "The logo needs a look: " + ", ".join(faults)
-        out.append({"placement": d.get("placement"), "ok": bool(d.get("found")) and not faults,
+        out.append({"placement": d.get("placement"), "ok": logo.decoration_passed(d),
                     "box": d.get("box"), "words": words})
     return out
 
@@ -487,8 +496,8 @@ def scope_options() -> list[dict]:
 
 
 def public_rule(index: int, rule: dict) -> dict:
-    return {"index": index, "status": rule.get("status"), "note": _words(rule.get("note") or ""),
-            "prompt_text": _words(rule.get("prompt_text") or ""), "applies_to": rule.get("applies_to"),
+    return {"index": index, "status": rule.get("status"), "note": _rule_words(rule.get("note") or ""),
+            "prompt_text": _rule_words(rule.get("prompt_text") or ""), "applies_to": rule.get("applies_to"),
             "from_shot": rule.get("from_shot"), "date": rule.get("date"),
             "activated_by": rule.get("activated_by"), "dismissed_by": rule.get("dismissed_by")}
 

@@ -1,5 +1,6 @@
-"""Privacy: every shape of folder path is masked before text reaches the browser, and client work lands only in
-git-ignored places (the repo is public): client prompts go to out/prompts/, and a client spec is refused under specs/.
+"""Privacy: every shape of folder path is masked before text reaches the browser (rule text with a narrower filter, so
+its prose survives), and client work lands only in git-ignored places (the repo is public): client prompts go to
+out/prompts/, and a client spec is refused under specs/.
 
 No paid calls. Files written under out/prompts (git-ignored) have zz-test names and are removed afterwards.
 """
@@ -18,7 +19,7 @@ from pipeline.compile import CompileError, compile_file, compile_spec, write
 from pipeline.designs import is_client
 from pipeline.specs import build_spec
 from studio import app as app_mod
-from studio import db
+from studio import db, library
 from studio import worker as worker_mod
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +53,7 @@ def test_public_words_masks_every_path_shape(text, shown):
 
 
 SAME = object()  # public_text shows what public_words shows
+UNPINNED = object()  # a known limit of public_text (see below): its output is not pinned
 
 
 @pytest.mark.parametrize("text, shown, as_text", [
@@ -62,21 +64,64 @@ SAME = object()  # public_text shows what public_words shows
     ("~/csc/out/finals/x.jpg and ../../a/b/c.png", "x.jpg and c.png", SAME),
     ("/home/me/csc/x.json then clients/acme-co/client-acme-co-0001.svg", "x.json then client-acme-co-0001.svg", SAME),
     (r"saved d:/Work Space/csc/x.png, see brand/x.png", "saved x.png, see x.png", SAME),
-    (r"C:\a\x.png and b\c.png", "x.png and c.png", SAME),  # a word with a dot ends a folder with spaces
+    (r"C:\a\x.png and b\c.png", "x.png and c.png", SAME),  # a file name ends a folder with spaces
     ("file:///C:/Users/John Smith/x.png", "x.png", SAME),
     ("Needs .env and STUDIO_OWNER_CLAUDE_OAUTH_TOKEN", "Needs a settings file and a setting", SAME),
-    # a folder never starts with a space; public_text then cuts every slash's folder, as it always has
-    (r"C:\a\ and cuffs/hem", " and cuffs/hem", " and hem"),
-    # a web address is no path to public_words (public_text cuts its folders, and the "1/" of "1/4.5")
-    ("https://cutsewclub.vercel.app/ and 1/4.5 cm", "https://cutsewclub.vercel.app/ and 1/4.5 cm",
-     "cutsewclub.vercel.app/ and 4.5 cm"),
-    ("http://127.0.0.1:8765/api/files/out/finals/x.jpg", "http://127.0.0.1:8765/api/files/out/finals/x.jpg", "x.jpg"),
+    # a folder name with spaces may hold a dotted word that is no file name (fix round 1, #1)
+    (r"C:\Clients\Acme Co. Ltd\logo.svg", "logo.svg", SAME),
+    (r"C:\Users\Ali\OneDrive - Cut Sew Club Pvt. Ltd\csc\out\finals\x.png", "x.png", SAME),
+    ("'C:\\\\Users\\\\J. Smith\\\\x.json'", "'x.json'", SAME),
+    (r"C:\Users\john\My Docs v1.2\x.png", "x.png", SAME),
+    # a drive right after a colon, or with no slash after it (#4); a Windows device path (#9)
+    (r"path:C:\x\secret\y.png", "path:y.png", SAME),
+    (r"file:C:\x\y.png", "y.png", SAME),
+    (r"D:Acme\x.png", "x.png", SAME),
+    (r"\\?\C:\Users\Acme Co\x.png", "x.png", SAME),
+    (r"\\.\C:\Users\Acme Co\x.png and \\?\UNC\nas\Client Work\y.svg", "x.png and y.svg", SAME),
+    ("Option A: cotton/poly", "Option A: cotton/poly", UNPINNED),  # a letter and a colon in prose is no drive
+    # A folder never starts with a space. public_text cuts every slash's folder after public_words, as
+    # file_names_only always has ("cuffs/hem" -> "hem", "1/4.5" -> "4.5", a web address's folders): the studio's own
+    # messages hold no prose with slashes, so that output is a known limit, not pinned here.
+    (r"C:\a\ and cuffs/hem", " and cuffs/hem", UNPINNED),
+    ("https://cutsewclub.vercel.app/ and 1/4.5 cm", "https://cutsewclub.vercel.app/ and 1/4.5 cm", UNPINNED),
+    ("http://127.0.0.1:8765/api/files/out/finals/x.jpg", "http://127.0.0.1:8765/api/files/out/finals/x.jpg", UNPINNED),
 ])
 def test_public_text_masks_what_public_words_masks(text, shown, as_text):
     """public_text (errors, reasons) runs the same path masking before cutting any remaining folder: a folder with a
-    space in it ("John Smith") never survives as "John x.png"."""
+    space in it ("John Smith", "Acme Co. Ltd") never survives as "John x.png"."""
     assert app_mod.public_words(text) == shown
-    assert app_mod.public_text(text) == (shown if as_text is SAME else as_text)
+    if as_text is SAME:
+        assert app_mod.public_text(text) == shown
+    for word in ("Smith", "Acme", "Ali", "Pvt", "secret", "Docs", "Client Work", "nas"):  # no folder survives either
+        if word in text and word not in shown:
+            assert word not in app_mod.public_text(text), word
+
+
+# --- rule text: a narrow filter, so prose with slashes survives (fix round 1, #5) ---------------------------------
+@pytest.mark.parametrize("text, shown", [
+    ("e.g./i.e.", "e.g./i.e."),
+    ("a.m./p.m.", "a.m./p.m."),
+    ("cotton/poly.blend", "cotton/poly.blend"),
+    ("S/M/L.XL", "S/M/L.XL"),
+    ("for clients/brands", "for clients/brands"),
+    ("cuffs/hem", "cuffs/hem"),
+    ("A 1/4 zip", "A 1/4 zip"),
+    ("1/4.5 cm", "1/4.5 cm"),
+    ("Option A:cotton/poly and docs/x.md", "Option A:cotton/poly and docs/x.md"),
+    ("out/finals/x.jpg", "x.jpg"),
+    ("see ./refs/anchors/a.png and brand/x.json", "see a.png and x.json"),
+    (r"C:\Users\Acme Co. Ltd\x.png", "x.png"),
+    (r"path:C:\x\y.png or \\?\C:\a b\z.png", "path:y.png or z.png"),
+    (r"\\nas\Client Work\x.png and ~/csc/y.png", "x.png and y.png"),
+    ("/home/me/csc/log.jsonl but /or not", "log.jsonl but /or not"),
+    ("needs STUDIO_OWNER_CLAUDE_OAUTH_TOKEN in .env", "needs a setting in a settings file"),
+])
+def test_rule_text_keeps_prose_and_masks_paths(text, shown):
+    """A rule's note and sentence go back to the server as the page shows them (Switch on), so they lose only setting
+    names, absolute paths and repo paths ending in a file name; every other slash and dot stays."""
+    assert app_mod.public_rule_words(text) == shown
+    rule = library.public_rule(0, {"status": "pending", "note": text, "prompt_text": text})
+    assert (rule["note"], rule["prompt_text"]) == (shown, shown)
 
 
 # --- client work stays out of git --------------------------------------------------------------------------------
@@ -90,6 +135,8 @@ def test_client_work_lands_only_in_ignored_places():
         pytest.skip("git is not on PATH")
     for path in IGNORED:
         got = subprocess.run([git, "check-ignore", "-q", path], cwd=ROOT, capture_output=True)
+        if got.returncode == 128:  # not a git work tree (an exported copy): nothing to check against
+            pytest.skip("not a git checkout")
         assert got.returncode == 0, f"{path} is not git-ignored"
     assert worker_mod.SPEC_DIR == ROOT / "out" / "specs"
     assert ledger.LOG == ROOT / "out" / "log.jsonl"
@@ -99,10 +146,11 @@ def test_client_work_lands_only_in_ignored_places():
 
 def test_is_client():
     for art in (CLIENT_ART, "clients\\zz\\x.png", "./clients/zz/x.pdf", "client-zz-test-x-0000",
-                str(ROOT / "clients" / "zz" / "x.svg")):
+                str(ROOT / "clients" / "zz" / "x.svg"), "Clients/x.svg", "out/../clients/x.svg",
+                "brand/../clients/zz/x.png", "CLIENTS\\x.svg"):
         assert is_client(art), art
     for art in ("brand/designs/oakmere-athletic.svg", "oakmere-athletic", "brand/logo/placeholder.svg", "",
-                "brand/designs/clients.svg"):
+                "brand/designs/clients.svg", "clients-old.svg", "out/clients/x.svg", "clients/../brand/x.svg"):
         assert not is_client(art), art
 
 

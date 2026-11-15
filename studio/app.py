@@ -75,25 +75,41 @@ RULE_TOO_LONG = "This rule would make some prompts too long; keep it to {n} word
 IMAGE_GONE = "image not found"  # the files route's words: the image or its record is missing
 CROSS_SITE = "This request came from another site and was refused."
 READS = ("GET", "HEAD")  # the only methods a page on another site may use here
-FOLDERS = re.compile(r"(?:[\w.:~-]*[/\\])+(?=[\w.~-])")  # the folder part of a path, "/" or "\"
+# the folder part of a path, "/" or "\"; it starts only where a run of name characters starts (a start inside a run
+# matches nothing more, and would make a long run without a slash quadratic)
+FOLDERS = re.compile(r"(?<![\w.:~-])(?:[\w.:~-]*[/\\])+(?=[\w.~-])")
 SETTING_NAMES = re.compile(r"\b(?=STUDIO_|[A-Z0-9_]*(?:KEY|TOKEN|SECRET|ACCOUNT_ID))[A-Z][A-Z0-9_]{2,}\b")
-# Free text (rule notes and sentences, AI notes, prompts) keeps its ordinary slashes ("cuffs/hem", "1/4", "80/20"):
-# only the folders of a path are cut, and its file name stays. A path starts at a drive (C:\, d:/, file:///C:/), a
-# UNC share (\\server\), ~/, one or more ./ or ../ (either slash), a root /x/ or a repo folder, or it is any other
-# path whose last part is a file name with an extension ("docs/x.md"). Only drive and UNC paths may have spaces in a
-# folder name ("C:\Users\John Smith\"); a word with a dot ends one, so "C:\a\x.png and b/c.png" keeps "and".
+# Text the browser gets loses the folders of every path in it; the file name stays. Two filters:
+# - PATH_FOLDERS (public_words; public_text runs it first) for AI notes, stray text, prompts, alt text and the
+#   studio's own messages. A path starts at a drive (C:\, d:/, D:x\, file:///C:/, \\?\C:\; also right after a colon),
+#   a UNC share (\\server\, //server/, \\?\UNC\server\), ~/, one or more ./ or ../, a root /x/ or a repo folder, or it
+#   is any other path whose last part is a file name with an extension ("docs/x.md"). Other slashes stay ("cuffs/hem").
+# - RULE_PATHS (public_rule_words) for a rule's note and sentence, which the page sends back as shown on Switch on:
+#   only drive, UNC and ~/ paths, and a root or repo path ending in a file name ("out/finals/x.jpg"). Every other
+#   slash and dot stays ("e.g./i.e.", "S/M/L.XL", "for clients/brands").
+# Only drive and UNC folder names may have spaces ("John Smith", "Acme Co. Ltd"); a word that looks like a file name
+# ends one, so "C:\a\x.png and b/c.png" keeps "and".
 REPO_FOLDERS = ("out", "brand", "refs", "specs", "prompts", "pipeline", "studio", "catalogue", "clients")
+_REPO = "|".join(REPO_FOLDERS)
 _NAME = r"[\w.~-]+"                                         # a folder or file name without a space
 _SEP = r"[\\/]+"                                            # "/" or "\" (doubled in a repr)
-_WIN_WORD = r"[\w~$'()&+-]+"                                # a word of a drive or UNC folder name with spaces
-_WIN_FOLDER = rf"(?:{_WIN_WORD}(?: {_WIN_WORD})+|[\w.~$'()&+-]+){_SEP}"
 _FILE_NAME = r"[\w~-][\w.~-]*\.[A-Za-z][A-Za-z0-9]{0,4}\b"  # a file name with an extension
+_W = r"[\w.~$'()&+-]"                                       # a character of a drive or UNC folder name
+_WIN_WORD = rf"(?!{_W}*\.[A-Za-z][A-Za-z0-9]{{0,4}}(?!{_W})){_W}+"  # a word of one with spaces, never a file name
+_WIN_FOLDER = rf"(?:{_WIN_WORD}(?: {_WIN_WORD})+|{_W}+){_SEP}"
+_DEVICE = r"\\{2,}[?.]\\+"                                  # a Windows device prefix: \\?\ or \\.\
+_START = r"(?<![\w./\\:-])"                                 # outside a word, a path or a web address
+_DRIVE = (rf"(?<![\w./\\-])(?:file:/*)?(?:{_DEVICE})?[A-Za-z]:"  # a colon may come just before a drive
+          rf"(?:{_SEP}(?:{_WIN_FOLDER})*|(?:{_NAME}{_SEP})+(?={_FILE_NAME}))")  # D:x\y.png: no slash after D:
+_UNC = rf"{_START}(?:file:)?(?:{_DEVICE}UNC{_SEP}|\\{{2,}}|//)[\w.$-]+{_SEP}(?:{_WIN_FOLDER})*"
 PATH_FOLDERS = re.compile(
-    r"(?<![\w./\\:-])(?:"                                   # a path starts outside a word, path or web address
-    rf"(?:(?:file:/+)?[A-Za-z]:{_SEP}|(?:file:)?(?:\\{{2,}}|//)[\w.$-]+{_SEP})(?:{_WIN_FOLDER})*"  # drive or UNC share
-    rf"|(?:~{_SEP}|(?:\.{{1,2}}{_SEP})+|[\\/](?={_NAME}[\\/])|(?:{'|'.join(REPO_FOLDERS)}){_SEP})(?:{_NAME}{_SEP})*"
-    rf"|(?:{_NAME}{_SEP})+(?={_FILE_NAME})"                 # any other path ending in a file name
-    r")")
+    rf"{_DRIVE}|{_UNC}"
+    rf"|{_START}(?:~{_SEP}|(?:\.{{1,2}}{_SEP})+|[\\/](?={_NAME}[\\/])|(?:{_REPO}){_SEP})(?:{_NAME}{_SEP})*"
+    rf"|{_START}(?:{_NAME}{_SEP})+(?={_FILE_NAME})")       # any other path ending in a file name
+RULE_PATHS = re.compile(
+    rf"{_DRIVE}|{_UNC}|{_START}~{_SEP}(?:{_NAME}{_SEP})*"
+    rf"|{_START}[\\/](?:{_NAME}{_SEP})+(?={_FILE_NAME})"   # a root path ending in a file name
+    rf"|{_START}(?:\.{{1,2}}{_SEP})*(?:{_REPO}){_SEP}(?:{_NAME}{_SEP})*(?={_FILE_NAME})")  # a repo path, likewise
 ENV_FILE = re.compile(r"(?<![\w.])\.env(?:\.\w+)?\b")
 log = logging.getLogger(__name__)
 
@@ -271,6 +287,13 @@ def public_words(text: str) -> str:
     prompts, alt text): only paths lose their folders (PATH_FOLDERS), .env becomes "a settings file" and a setting's
     name "a setting"; every other slash stays ("cuffs/hem", "1/4")."""
     return SETTING_NAMES.sub("a setting", ENV_FILE.sub("a settings file", PATH_FOLDERS.sub("", text)))
+
+
+def public_rule_words(text: str) -> str:
+    """For a prompt rule's note and sentence: the page sends them back as shown (Switch on), so only absolute paths and
+    repo paths ending in a file name lose their folders (RULE_PATHS), .env becomes "a settings file" and a setting's
+    name "a setting"; all other prose keeps its slashes and dots ("e.g./i.e.", "S/M/L.XL")."""
+    return SETTING_NAMES.sub("a setting", ENV_FILE.sub("a settings file", RULE_PATHS.sub("", text)))
 
 
 def caption_for(answers: dict) -> str:
@@ -793,6 +816,8 @@ def export_image(job_id: int, body: ExportIn):
         finish.export(ROOT / latest, body.pdf)
     except finish.LogoNotCleared:  # its own logo gate (checked just above, the same rule): the studio's words
         return JSONResponse({"error": library.LOGO_NOT_CLEARED}, 409)
+    except finish.NoSpec:  # the spec went missing since _recorded looked: the image's record is gone
+        return JSONResponse({"error": IMAGE_GONE}, 404)
     except SystemExit:  # its own approval check (checked just above): never let a CLI exit reach the server
         return JSONResponse({"error": APPROVE_FIRST}, 409)
     with ledger.snapshot():

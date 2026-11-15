@@ -10,19 +10,21 @@ CLIENT_ID_PREFIX = "client-"
 
 
 def is_client(artwork: str) -> bool:
-    """Whether the artwork is a client's: a path under clients/ (relative, however spelled, or absolute), or a design id
-    (or file name) starting with "client-". A client's files, words and prompts stay in git-ignored places."""
+    """Whether the artwork is a client's: a design id (or file name) starting with "client-", or a path that resolves
+    under clients/, from the repo root or absolute, however spelled ("./clients/x", "out/../clients/x", "Clients\\x";
+    letter case is ignored, as Windows and git there do). A client's files, words and prompts stay in git-ignored
+    places."""
     if not artwork:
         return False
-    posix = PurePosixPath(artwork.replace("\\", "/"))
-    if posix.name.startswith(CLIENT_ID_PREFIX):
+    posix = artwork.replace("\\", "/")
+    if PurePosixPath(posix).name.startswith(CLIENT_ID_PREFIX):
         return True
-    if Path(artwork).is_absolute():
-        try:
-            return Path(artwork).resolve().is_relative_to(CLIENTS_DIR.resolve())
-        except (OSError, ValueError):
-            return False
-    return bool(posix.parts) and posix.parts[0] == "clients"
+    try:
+        parts = [p.casefold() for p in (ROOT / posix).resolve().parts]  # an absolute artwork replaces ROOT
+        under = [p.casefold() for p in CLIENTS_DIR.resolve().parts]
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return len(parts) > len(under) and parts[:len(under)] == under
 
 
 def design_for(artwork: str) -> dict | None:

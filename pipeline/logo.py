@@ -236,15 +236,28 @@ def gate(image: str | Path, spec: dict) -> str | None:
     if check is None:
         return NOT_CHECKED
     decos = check.get("decorations") or []
-    if len(decos) == len(rendered) and all(_passed(d) for d in decos):
+    if len(decos) == len(rendered) and all(decoration_passed(d) for d in decos):
         return None
     return NOT_PASSED
 
 
-def _passed(deco: dict) -> bool:
-    """One decoration's result passed: found, no reason code, and its size and ink difference both measured."""
-    return bool(deco.get("found")) and not deco.get("codes") and all(
-        deco.get(k) is not None for k in ("size_cm_est", "ink_de"))
+# A found decoration's measurements, and the reason code verify gives when one could not be made.
+MEASUREMENTS = {"size_cm_est": "logo_size", "ink_de": "logo_colour"}
+
+
+def unmeasured_codes(deco: dict) -> list[str]:
+    """The reason codes a found decoration's result lacks for a measurement it never made (a check from before verify
+    failed those); [] when it measured both, or was not found."""
+    if not deco.get("found"):
+        return []
+    codes = deco.get("codes") or []
+    return [code for key, code in MEASUREMENTS.items() if deco.get(key) is None and code not in codes]
+
+
+def decoration_passed(deco: dict) -> bool:
+    """One decoration's result passed (the gate's rule, which the studio's words follow too): found, no reason code,
+    and its size and ink difference both measured."""
+    return bool(deco.get("found")) and not deco.get("codes") and not unmeasured_codes(deco)
 
 
 # --- composite ----------------------------------------------------------------------------

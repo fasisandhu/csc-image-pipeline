@@ -1032,6 +1032,38 @@ def test_pipeline_logo_refusal_is_the_studios_409(env, client, monkeypatch):
     assert not env.events("exported") and not (ROOT / "out" / "export" / ready.sid).exists()
 
 
+def test_logo_words_follow_the_gate(env, client):
+    """A check from before verify failed what it could not measure: the logo was found with no reason code, but its
+    size and ink were never measured. The page says what was not measured, as the gate refuses it (never "The logo
+    matches" next to a refusal)."""
+    old = logo_result()
+    for d in old["logo"]["decorations"]:
+        del d["size_cm_est"], d["ink_de"]
+    j = env.final(DECORATED, review="needs_person", result=old, reason="Checked before the measuring rule.")
+    item = client.get(f"/api/reviews/{j.id}").json()
+    assert item["checks"]["logo"] == [{"placement": "centre chest", "ok": False, "box": None,
+                                       "words": "The logo needs a look: the logo size, the logo colours"}]
+    assert item["actions"]["approve"] is False and item["logo_note"] == LOGO_REFUSED["error"]
+
+    measured = env.final(DECORATED, result=logo_result())  # the same check, measured: it matches and clears
+    item = client.get(f"/api/reviews/{measured.id}").json()
+    assert item["checks"]["logo"] == [{"placement": "centre chest", "ok": True, "box": None,
+                                       "words": "The logo matches"}]
+    assert item["actions"]["approve"] is True and item["logo_note"] is None
+
+
+def test_export_of_an_image_whose_spec_is_gone(env, client, monkeypatch, tmp_path):
+    """The spec went missing between the route's own look and the export: the image's record is gone (404), never
+    "Approve this image first" for an approved image, and nothing is written."""
+    j = env.final(PLAIN, size=(820, 1025))
+    assert post(client, j.id, "approve").status_code == 200
+    monkeypatch.setattr(finish, "spec_path", lambda sid: tmp_path / "gone" / f"{sid}.json")
+    r = client.post(f"/api/library/{j.id}/export", json={"pdf": False})
+    assert (r.status_code, r.json()) == (404, NOT_FOUND)
+    assert not env.events("exported") and not (ROOT / "out" / "export" / j.sid).exists()
+    assert job(j.id)["review"] == "approved"
+
+
 def test_reject_folder_and_export_served_but_contained(env, client):
     rej_jpg, rej_png = env.image("reject"), env.image("reject", suffix=".png")
     for path, kind in ((rej_jpg, "image/jpeg"), (rej_png, "image/png")):

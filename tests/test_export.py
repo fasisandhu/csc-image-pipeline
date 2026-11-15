@@ -103,6 +103,6 @@ def test_a_render_without_a_spec_is_a_plain_error(env, monkeypatch):
                      lambda: finish.colour_correct(img), lambda: finish.clean_background(img)):
             with pytest.raises(SystemExit) as e:
                 call()
-            assert str(e.value) == f"error: no spec for {sid}"
+            assert isinstance(e.value, finish.NoSpec) and str(e.value) == f"error: no spec for {sid}"
     assert not [r for r in env.rows if r.get("event") in ("approved", "exported")]
     assert not (ROOT / "out" / "export" / sid).exists()

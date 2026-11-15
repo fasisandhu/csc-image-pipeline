@@ -39,6 +39,13 @@ class LogoNotCleared(SystemExit):
         super().__init__(f"error: {Path(image).name}: {reason}")
 
 
+class NoSpec(SystemExit):
+    """The image is a logged render, but its shot's spec file is gone. Nothing was written."""
+
+    def __init__(self, shot_id: str):
+        super().__init__(f"error: no spec for {shot_id}")
+
+
 def _check_logo(image: Path, spec: dict) -> None:
     """Raise LogoNotCleared unless the image's logo clears logo.gate."""
     with ledger.snapshot():
@@ -48,14 +55,15 @@ def _check_logo(image: Path, spec: dict) -> None:
 
 
 def _spec_for(image: Path) -> tuple[dict, dict]:
-    """The image's ledger entry and its shot's spec; a plain SystemExit when either is missing."""
+    """The image's ledger entry and its shot's spec; a plain SystemExit when the entry is missing, NoSpec when the
+    spec file is."""
     entry = ledger.find(image)
     if entry is None or not entry.get("shot_id"):
         raise SystemExit(f"error: {image.name} is not in out/log.jsonl with a shot_id")
     try:
         return entry, json.loads(spec_path(entry["shot_id"]).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise SystemExit(f"error: no spec for {entry['shot_id']}") from None
+        raise NoSpec(entry["shot_id"]) from None
 
 
 def _derived(image: Path, suffix: str, rgb: np.ndarray, entry: dict, op: str, extra: dict,

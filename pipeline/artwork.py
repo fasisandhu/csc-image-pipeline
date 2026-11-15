@@ -2,14 +2,15 @@
 
 Uploads are untrusted client files, and nothing here reads anything outside the file itself:
 - the type comes from the file's first bytes, and its name must agree;
-- SVG with a DOCTYPE is refused outright (no entity expansion); scripts, event handlers, foreign elements and every
-  external reference (href, CSS url() and @import) are stripped; resvg renders the cleaned SVG in a child process,
-  because a hostile file can crash the native renderer (a deep <use> chain overflows its stack) and that must not take
-  the studio down with it;
-- raster sizes are checked from the header before a pixel is decoded (decompression bombs), for uploads, for images
-  embedded in an SVG and for images inside a PDF;
-- PDF page 1 becomes sanitised SVG when it is vector artwork, or its picture when it is a scan. Coverage by an image
-  decides first, so an invisible OCR layer cannot make a scan count as vector.
+- SVG with a DOCTYPE is refused (no entity expansion), except a bare public SVG DTD line, which is removed unread;
+  scripts, event handlers, foreign elements and every external reference (href, CSS url() and @import) are stripped;
+- the native parsers run in child processes with a timeout and no keys in their environment: resvg (a deep <use>
+  chain overflows its stack and kills the process) and MuPDF (a 1.5 KB PDF can keep it busy for minutes, and inside
+  the studio it would hold the whole server);
+- raster sizes are checked from headers before a pixel is decoded (decompression bombs): uploads, images embedded in
+  an SVG, and every image and soft mask on a PDF's page 1, as one running total;
+- a picture inside an SVG or PDF makes it raster artwork, because CLAUDE.md composites only from real vector files.
+  A PDF page that is mostly one picture (a scan, even under an invisible OCR layer) is that picture.
 
 Pure file and pixel work: no registry, no studio, no network, no spend.
 """
@@ -17,11 +18,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import io
+import json
 import os
 import re
 import subprocess
 import sys
+import warnings
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,12 +45,18 @@ SOLID_ALPHA = 250
 MIN_SHARE = 0.05
 MAX_COLOURS = 4
 MERGE_DE = 8.0  # ink clusters closer than this (CIEDE2000) are one ink
-PREVIEW_PX = 1200  # longest side of a PDF's comparison preview
-PDF_PAD = 0.02  # the PDF content area is padded by this share of its longest side
-PDF_RASTER_COVER = 0.5  # an image covering this share of the content area makes the page a picture
-MAX_SVG_DEPTH = 64  # resvg overflows its stack near 90 nested elements; no logo comes close
-RENDER_TIMEOUT_S = 60
+INK_SAMPLE_PIXELS = 1_500_000  # inks are measured on a nearest-neighbour sample of at most this many pixels
 KMEANS_SAMPLE = 200_000  # ink clusters are fitted on at most this many pixels, then every pixel is assigned
+PREVIEW_PX = 1200  # longest side of a PDF's comparison preview
+PICTURE_PX = 2400  # longest side of a PDF page rendered as raster artwork
+MAX_RENDER_ZOOM = 16  # PDF renders go no finer than 16x (1,152 dpi): a tiny crop can't make each fill a huge canvas
+PDF_PAD = 0.02  # the PDF content area is padded by this share of its longest side
+PDF_RASTER_COVER = 0.5  # an image covering this share of the content area makes the page that picture
+MAX_SVG_DEPTH = 24  # resvg overflows its stack near 90 levels; each opacity group is a layer of up to 23 MB
+MAX_SVG_ELEMENTS = 250_000  # far above any logo; bounds the parsed tree and resvg's work
+RENDER_BOX = (RASTER_WIDTH, 4 * RASTER_WIDTH)  # resvg fits the art inside 1200 x 4800 (at most 5.76 MP)
+RENDER_TIMEOUT_S = 60
+PDF_TIMEOUT_S = 30
 
 # --- messages: plain words for the page ---------------------------------------------------------
 
@@ -58,6 +68,7 @@ BAD_SVG = ("This SVG file is damaged or uses features we can't accept. "
            "Ask the client for a plain SVG, a PDF or a PNG.")
 PDF_LOCKED = "This PDF is password-protected. Ask the client for an unlocked file."
 BAD_PDF = "This PDF can't be read. Ask the client to send it again."
+PDF_SLOW = "This PDF took too long to read. Ask the client for a simpler file or an SVG."
 BAD_IMAGE = "This image can't be read. Ask the client to send it again."
 TOO_MANY_PIXELS = "This image is too large to use. Ask the client for a smaller file or a vector file."
 NO_ART = "We couldn't find any artwork in this file."
@@ -67,10 +78,34 @@ BG_REMOVED = "We removed a solid background from this file; check the preview."
 LIVE_TEXT = ("This SVG has live text, drawn with a font on this PC; it may not match the client's font. "
              "Ask for a file with outlined text.")
 PDF_PAGES = "This PDF has {n} pages; only page 1 is used."
+EMBEDDED_PICTURE = ("This file has a picture inside it, so it is treated as raster artwork: it can't be placed from "
+                    "the file. Ask the client for a vector file (SVG or PDF) without pictures.")
 
 
 class ArtworkError(ValueError):
     """The file cannot be used as artwork. The message is plain words for the page."""
+
+
+def _memory_guard(fn):
+    """Running out of memory anywhere in intake is a plain refusal, not a crash."""
+    @functools.wraps(fn)
+    def guarded(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except MemoryError:
+            raise ArtworkError(TOO_MANY_PIXELS) from None
+        except cv2.error as e:  # OpenCV reports its own allocation failures
+            if "memory" in str(e).lower():
+                raise ArtworkError(TOO_MANY_PIXELS) from None
+            raise
+    return guarded
+
+
+def _open_image(data: bytes, formats: list[str]) -> Image.Image:
+    """Header only. MAX_PIXELS decides, so Pillow's own DecompressionBombWarning is silenced (its error still raises)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+        return Image.open(io.BytesIO(data), formats=formats)
 
 
 # --- sniff --------------------------------------------------------------------------------------
@@ -78,22 +113,42 @@ class ArtworkError(ValueError):
 EXTENSIONS = {"svg": "svg", "pdf": "pdf", "png": "png", "jpg": "jpeg", "jpeg": "jpeg"}
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 JPEG_MAGIC = b"\xff\xd8\xff"
+_BOM = chr(0xFEFF)
 # The patterns that read untrusted text use possessive quantifiers and disjoint alternatives, so a hostile file
 # cannot make them backtrack for hours (test_hostile_text_cannot_stall_the_parsers).
 _PROLOG_ITEM = re.compile(r"\s*+(?:<\?.*?\?>|<!--.*?-->|<!DOCTYPE(?:[^\[>]++|\[[^\]]*+\])*+>)", re.S | re.I)
 _SVG_START = re.compile(r"\s*+<(?:[A-Za-z_][\w.-]*+:)?svg[\s/>]")
 
 
-def _looks_like_svg(data: bytes) -> bool:
-    """UTF-8 text (BOM allowed) whose first element, after the prolog and comments, is svg."""
-    try:
-        text = data.decode("utf-8").removeprefix("\ufeff")
-    except UnicodeDecodeError:
-        return False
+def _starts_with_svg(text: str) -> bool:
+    """Whether the first element, after the prolog and comments, is svg."""
+    text = text.removeprefix(_BOM)
     pos = 0
     while (m := _PROLOG_ITEM.match(text, pos)) and m.end() > pos:
         pos = m.end()
     return _SVG_START.match(text, pos) is not None
+
+
+def _looks_like_svg(data: bytes) -> bool:
+    try:
+        return _starts_with_svg(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        return False
+
+
+def _svg_in_another_encoding(data: bytes) -> bool:
+    """An SVG in UTF-16 or UTF-32 (by its byte-order mark) or in an 8-bit encoding: an SVG we can't accept, not a
+    misnamed file."""
+    if data[:4] in (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"):
+        encoding = "utf-32"
+    elif data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        encoding = "utf-16"
+    else:
+        encoding = "latin-1"
+    try:
+        return _starts_with_svg(data.decode(encoding))
+    except UnicodeDecodeError:
+        return False
 
 
 def _content_type(data: bytes) -> str | None:
@@ -116,7 +171,10 @@ def sniff(data: bytes, filename: str) -> str:
     claimed = EXTENSIONS.get(name.rsplit(".", 1)[1].lower()) if "." in name else None
     if claimed is None:
         raise ArtworkError(WRONG_TYPE)
-    if _content_type(data) != claimed:
+    content = _content_type(data)
+    if content != claimed:
+        if claimed == "svg" and content is None and _svg_in_another_encoding(data):
+            raise ArtworkError(BAD_SVG)
         raise ArtworkError(MISMATCH)
     return claimed
 
@@ -133,6 +191,10 @@ ET.register_namespace("xlink", XLINK_NS)
 # SVG Tiny event elements. resvg draws none of them, so the render is unchanged.
 _DROPPED = {"script", "foreignobject", "set", "animate", "animatemotion", "animatetransform", "animatecolor",
             "discard", "handler", "listener"}
+# The one DOCTYPE allowed (controller ruling): a bare public SVG DTD line, as older Illustrator exports carry. It is
+# removed before parsing and never fetched. Anything with an internal subset, or any other DOCTYPE, is refused.
+_SVG_PUBLIC_DOCTYPE = re.compile(
+    r"""<!DOCTYPE\s++svg\s++PUBLIC\s++(["'])-//W3C//DTD SVG [^"'<>\[\]]*+\1\s++(["'])[^"'<>\[\]]*+\2\s*+>""")
 _DOCTYPE = re.compile(r"<!\s*+(?:DOCTYPE|ENTITY)", re.I)
 _CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.S)
 _CSS_IMPORT = re.compile(r"@import\b[^;]*;?", re.I)
@@ -141,6 +203,13 @@ _CSS_URL = re.compile(r"""url\s*+\(\s*+(?:"([^"]*+)"|'([^']*+)'|([^)"'\s]*+))\s*
 _CSS_FETCH = re.compile(r"@import|(?:url|image(?:-set)?|cross-fade|element|src)\s*+\(", re.I)
 _RISKY_VALUE = re.compile(r"@import|\\|(?:url|image(?:-set)?|cross-fade|element|src)\s*+\(", re.I)
 _DATA_IMAGE = re.compile(r"data:image/(png|jpeg);base64,(.*)\Z", re.I | re.S)
+_PARSE_CHUNK = 1 << 16
+
+
+@dataclass
+class _Cleaning:
+    budget: int  # pixels the embedded pictures may still decode to, together
+    picture: bool = False  # a data:image href was kept
 
 
 def _local(name: str) -> str:
@@ -167,7 +236,7 @@ def _clean_css(css: str) -> str | None:
     return None if _CSS_FETCH.search(_CSS_URL.sub("", css)) else css
 
 
-def _safe_href(value: str, budget: list[int]) -> str | None:
+def _safe_href(value: str, cleaning: _Cleaning) -> str | None:
     """Keep "#id", or an embedded PNG/JPEG that really is one and fits the pixel budget; drop anything else."""
     value = value.strip()
     if value.startswith("#"):
@@ -183,25 +252,26 @@ def _safe_href(value: str, budget: list[int]) -> str | None:
     if not raw.startswith(PNG_MAGIC if kind == "png" else JPEG_MAGIC):
         return None
     try:
-        with Image.open(io.BytesIO(raw), formats=["PNG" if kind == "png" else "JPEG"]) as img:
+        with _open_image(raw, ["PNG" if kind == "png" else "JPEG"]) as img:
             pixels = img.width * img.height
     except Image.DecompressionBombError:
         raise ArtworkError(TOO_MANY_PIXELS) from None
     except (OSError, SyntaxError, ValueError):
         return None
-    if pixels > budget[0]:
+    if pixels > cleaning.budget:
         raise ArtworkError(TOO_MANY_PIXELS)
-    budget[0] -= pixels
+    cleaning.budget -= pixels
+    cleaning.picture = True
     return f"data:image/{kind};base64,{payload}"
 
 
-def _clean_attributes(el: ET.Element, budget: list[int]) -> None:
+def _clean_attributes(el: ET.Element, cleaning: _Cleaning) -> None:
     for name, value in list(el.attrib.items()):
         local = _local(name).casefold()
-        if local.startswith("on") or (_namespace(name) == XML_NS and local == "base"):
-            del el.attrib[name]
+        if local.startswith("on") or local == "src" or (_namespace(name) == XML_NS and local == "base"):
+            del el.attrib[name]  # handlers; src (never an SVG attribute, but a URL to anything else); xml:base
         elif local == "href":
-            kept = _safe_href(value, budget)
+            kept = _safe_href(value, cleaning)
             if kept is None:
                 del el.attrib[name]
             else:
@@ -214,84 +284,150 @@ def _clean_attributes(el: ET.Element, budget: list[int]) -> None:
                 el.attrib[name] = css
 
 
-def _drop(parent: ET.Element, child: ET.Element, before: ET.Element | None) -> None:
-    if child.tail:  # keep the text that followed the dropped element (it can sit inside <text>)
-        if before is None:
-            parent.text = (parent.text or "") + child.tail
-        else:
-            before.tail = (before.tail or "") + child.tail
-    parent.remove(child)
-
-
-def clean_svg(data: bytes) -> tuple[bytes, list[str]]:
-    """Sanitised SVG bytes and warnings. Refused (BAD_SVG) when it has a DOCTYPE or entity, is not well-formed UTF-8
-    XML, has a root that is not svg, or nests deeper than MAX_SVG_DEPTH."""
+def _parse_svg(text: str) -> ET.Element:
+    """Parse while counting elements, so a flood of them is refused before the whole tree is built. A str is read
+    as UTF-8 whatever the XML declaration says."""
+    parser = ET.XMLPullParser(events=("start",))
+    root, count = None, 0
     try:
-        text = data.decode("utf-8").removeprefix("\ufeff")
-    except UnicodeDecodeError:
-        raise ArtworkError(BAD_SVG) from None
-    if "\x00" in text or _DOCTYPE.search(text):
-        raise ArtworkError(BAD_SVG)
-    try:
-        root = ET.fromstring(text)  # str input: expat reads it as UTF-8 whatever the declaration says
+        for i in range(0, len(text), _PARSE_CHUNK):
+            parser.feed(text[i:i + _PARSE_CHUNK])
+            for _, el in parser.read_events():
+                count += 1
+                if count > MAX_SVG_ELEMENTS:
+                    raise ArtworkError(BAD_SVG)
+                root = el if root is None else root
+        parser.close()
+    except ArtworkError:
+        raise
     except (ET.ParseError, ValueError):
         raise ArtworkError(BAD_SVG) from None
+    if root is None:
+        raise ArtworkError(BAD_SVG)
+    return root
+
+
+def _clean_children(el: ET.Element, svg_ns: str) -> list[ET.Element]:
+    """Drop the children we never keep and clean <style> text, in one pass: the kept children are assigned back once,
+    and the text that followed a dropped child is joined onto what came before it (it can sit inside <text>)."""
+    kept: list[ET.Element] = []
+    tails: list[list[str]] = []
+    lead: list[str] = []
+    dropped = False
+    for child in el:
+        name = _local(child.tag).casefold() if isinstance(child.tag, str) else ""
+        drop = not name or _namespace(child.tag) != svg_ns or name in _DROPPED
+        if not drop and name == "style":
+            css = _clean_css("".join(child.itertext()))
+            if css is None:
+                drop = True
+            else:
+                child[:] = []
+                child.text = css
+        if drop:
+            dropped = True
+            if child.tail:
+                (tails[-1] if kept else lead).append(child.tail)
+            continue
+        kept.append(child)
+        tails.append([child.tail] if child.tail else [])
+    if dropped:
+        if lead:
+            el.text = (el.text or "") + "".join(lead)
+        for child, parts in zip(kept, tails):
+            child.tail = "".join(parts) or None
+        el[:] = kept
+    return kept
+
+
+@_memory_guard
+def clean_svg(data: bytes) -> tuple[bytes, list[str]]:
+    """Sanitised SVG bytes and warnings (LIVE_TEXT, EMBEDDED_PICTURE).
+
+    The cleaned SVG is for resvg only; it is never served to a browser.
+
+    Refused (BAD_SVG) when it is not UTF-8, has a DOCTYPE (other than a bare public SVG DTD line, which is removed
+    unread) or an entity, is not well-formed, has a root that is not svg, has more than MAX_SVG_ELEMENTS elements, or
+    nests deeper than MAX_SVG_DEPTH."""
+    return _clean_svg(data, MAX_PIXELS)
+
+
+def _clean_svg(data: bytes, budget: int) -> tuple[bytes, list[str]]:
+    try:
+        text = data.decode("utf-8").removeprefix(_BOM)
+    except UnicodeDecodeError:
+        raise ArtworkError(BAD_SVG) from None
+    text = _SVG_PUBLIC_DOCTYPE.sub("", text, count=1)
+    if "\x00" in text or _DOCTYPE.search(text):
+        raise ArtworkError(BAD_SVG)
+    root = _parse_svg(text)
     svg_ns = _namespace(root.tag)
     if _local(root.tag) != "svg" or svg_ns not in (SVG_NS, ""):
         raise ArtworkError(BAD_SVG)
 
-    warnings: list[str] = []
-    budget = [MAX_PIXELS]  # pixels all embedded images may decode to, together
+    notes: list[str] = []
+    cleaning = _Cleaning(budget)
     stack = [(root, 1)]
     while stack:
         el, depth = stack.pop()
         if depth > MAX_SVG_DEPTH:
             raise ArtworkError(BAD_SVG)
-        _clean_attributes(el, budget)
-        if _local(el.tag) == "text" and LIVE_TEXT not in warnings:
-            warnings.append(LIVE_TEXT)
-        kept = None
-        for child in list(el):
-            name = _local(child.tag).casefold() if isinstance(child.tag, str) else ""
-            if not name or _namespace(child.tag) != svg_ns or name in _DROPPED:
-                _drop(el, child, kept)
-                continue
-            if name == "style":
-                css = _clean_css("".join(child.itertext()))
-                if css is None:
-                    _drop(el, child, kept)
-                    continue
-                for grandchild in list(child):
-                    child.remove(grandchild)
-                child.text = css
-            stack.append((child, depth + 1))
-            kept = child
-    return ET.tostring(root, encoding="unicode").encode("utf-8"), warnings
+        _clean_attributes(el, cleaning)
+        if _local(el.tag) == "text" and LIVE_TEXT not in notes:
+            notes.append(LIVE_TEXT)
+        stack.extend((child, depth + 1) for child in _clean_children(el, svg_ns))
+    if cleaning.picture:
+        notes.append(EMBEDDED_PICTURE)
+    return ET.tostring(root, encoding="unicode").encode("utf-8"), notes
 
 
-_RENDER_CHILD = (
-    "import sys, resvg_py\n"
+def svg_has_picture(svg_bytes: bytes) -> bool:
+    """Whether the SVG keeps an embedded picture, which makes it raster artwork (it is cleaned first)."""
+    return EMBEDDED_PICTURE in clean_svg(svg_bytes)[1]
+
+
+# --- child processes ----------------------------------------------------------------------------
+
+# A child gets only what Python and the font lookup need: never the keys python-dotenv put in os.environ.
+_CHILD_ENV_KEYS = ("SYSTEMROOT", "WINDIR", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME", "XDG_DATA_HOME",
+                   "XDG_DATA_DIRS", "PATH", "TEMP", "TMP")
+_REPO = str(Path(__file__).resolve().parent.parent)
+# The result travels on the real stdout; anything a library prints is sent to stderr instead.
+_CHILD_PRELUDE = (
+    "import os, sys\n"
+    "out = os.fdopen(os.dup(1), 'wb')\n"
+    "os.dup2(2, 1)\n"
+    "sys.stdout = sys.stderr\n"
+)
+_RENDER_CHILD = _CHILD_PRELUDE + (
+    "import resvg_py\n"
     "svg = sys.stdin.buffer.read().decode('utf-8')\n"
-    "png = resvg_py.svg_to_bytes(svg_string=svg, width=int(sys.argv[1]), height=int(sys.argv[2]))\n"
-    "sys.stdout.buffer.write(bytes(png))\n"
+    "out.write(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=int(sys.argv[1]), height=int(sys.argv[2]))))\n"
+    "out.flush()\n"
+)
+_PDF_CHILD = _CHILD_PRELUDE + (
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from pipeline.artwork import _pdf_child\n"
+    "_pdf_child(sys.stdin.buffer.read(), sys.argv[2], out)\n"
 )
 
 
-# The render child gets only what Python and the font lookup need: never the keys python-dotenv put in os.environ.
-_CHILD_ENV_KEYS = ("SYSTEMROOT", "WINDIR", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME", "XDG_DATA_HOME",
-                   "XDG_DATA_DIRS", "PATH", "TEMP", "TMP")
+def _run_child(code: str, args: list[str], data: bytes, timeout: float) -> subprocess.CompletedProcess:
+    """A child Python: -I keeps PYTHON* variables and the current folder out of it. If the studio itself dies
+    mid-call, the child is orphaned until its own work ends; that is accepted."""
+    env = {k: os.environ[k] for k in _CHILD_ENV_KEYS if k in os.environ}
+    return subprocess.run([sys.executable, "-I", "-c", code, *args], input=data, capture_output=True,
+                          timeout=timeout, check=False, env=env)
 
+
+# --- SVG rendering ------------------------------------------------------------------------------
 
 def _render(svg: bytes) -> Image.Image:
-    """resvg in a child process, RASTER_WIDTH wide. -I keeps PYTHON* variables and the current folder out of it.
-
-    The height cap makes resvg fit the art inside RASTER_WIDTH x (MAX_PIXELS / RASTER_WIDTH), so a sliver-thin
-    viewBox cannot ask for gigapixels; ordinary artwork comes out exactly RASTER_WIDTH wide."""
-    env = {k: os.environ[k] for k in _CHILD_ENV_KEYS if k in os.environ}
+    """resvg in a child process, fitting the art inside RENDER_BOX: ordinary and wide art comes out exactly
+    RASTER_WIDTH wide, and art taller than 4:1 is scaled to 4800 px tall, so neither a sliver-thin viewBox nor
+    nested opacity layers on it can ask for a huge canvas."""
     try:
-        proc = subprocess.run(
-            [sys.executable, "-I", "-c", _RENDER_CHILD, str(RASTER_WIDTH), str(MAX_PIXELS // RASTER_WIDTH)],
-            input=svg, capture_output=True, timeout=RENDER_TIMEOUT_S, check=False, env=env)
+        proc = _run_child(_RENDER_CHILD, [str(RENDER_BOX[0]), str(RENDER_BOX[1])], svg, RENDER_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         raise ArtworkError(BAD_SVG) from None
     if proc.returncode != 0 or not proc.stdout.startswith(PNG_MAGIC):
@@ -309,62 +445,75 @@ def _crop_to_ink(rgba: Image.Image) -> Image.Image:
     return rgba.crop(box)
 
 
+@_memory_guard
 def rasterize_svg(svg_path: Path) -> tuple[Image.Image, list[str]]:
-    """The SVG at RASTER_WIDTH, RGBA, cropped to its ink. A solid background (four opaque corners that agree) is
-    removed. The file is sanitised again first, so resvg only ever sees clean SVG; that pass's warnings are
-    clean_svg's to report, not repeated here."""
+    """The SVG fitted to RENDER_BOX (RASTER_WIDTH wide unless taller than 4:1), RGBA, cropped to its ink. A solid
+    background (four opaque corners that agree) is removed. The file is sanitised again first, so resvg only ever
+    sees clean SVG; that pass's warnings are clean_svg's to report, not repeated here."""
     cleaned, _ = clean_svg(Path(svg_path).read_bytes())
     rgba = _render(cleaned)
-    warnings = []
+    notes = []
     cleared = remove_background(rgba)
     if cleared is not None:
         rgba = cleared
-        warnings.append(BG_REMOVED)
-    return _crop_to_ink(rgba), warnings
+        notes.append(BG_REMOVED)
+    return _crop_to_ink(rgba), notes
 
 
 # --- raster -------------------------------------------------------------------------------------
 
+_BAND_ROWS = 256  # the ring fade runs in bands of rows, so its float maths never spans the whole image
+
+
+@_memory_guard
 def remove_background(rgba: Image.Image) -> Image.Image | None:
     """The image with a uniform background made transparent, or None when the four corners are not opaque or do not
     agree. The 1-px ring touching the cleared area fades with its colour distance to the background, so no ring of
-    background colour is left."""
-    arr = np.array(rgba.convert("RGBA"))
-    h, w = arr.shape[:2]
+    background colour is left. Works in uint8 masks; no float copy of the whole image."""
+    rgba = rgba if rgba.mode == "RGBA" else rgba.convert("RGBA")
+    w, h = rgba.size
     k = min(5, h, w)
-    corners = [arr[:k, :k], arr[:k, w - k:], arr[h - k:, :k], arr[h - k:, w - k:]]
-    medians = np.array([np.median(c.reshape(-1, 4), axis=0) for c in corners])
+    boxes = [(0, 0, k, k), (w - k, 0, w, k), (0, h - k, k, h), (w - k, h - k, w, h)]
+    medians = np.array([np.median(np.asarray(rgba.crop(b)).reshape(-1, 4), axis=0) for b in boxes])
     if (medians[:, 3] < 255).any():
         return None
     rgb_medians = medians[:, :3]
     if (rgb_medians.max(axis=0) - rgb_medians.min(axis=0) > CORNER_TOLERANCE).any():
         return None
-    background = rgb_medians.mean(axis=0)
+    background = rgb_medians.mean(axis=0).astype(np.float32)
 
-    rgb = np.ascontiguousarray(arr[..., :3])
+    rgb = np.array(rgba.convert("RGB"))  # writable: floodFill takes an input-output image even with MASK_ONLY
     mask = np.zeros((h + 2, w + 2), np.uint8)
     flags = 8 | cv2.FLOODFILL_FIXED_RANGE | cv2.FLOODFILL_MASK_ONLY | (255 << 8)
     diff = (CORNER_TOLERANCE,) * 3
     for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
         if not mask[y + 1, x + 1]:
             cv2.floodFill(rgb, mask, (x, y), (0, 0, 0), diff, diff, flags)
-    filled = mask[1:-1, 1:-1] > 0
-    ring = (cv2.dilate(filled.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & ~filled
+    filled = mask[1:-1, 1:-1]  # 255 where the background was cleared
+    ring = cv2.dilate(filled, np.ones((3, 3), np.uint8))
+    cv2.subtract(ring, filled, dst=ring)  # 255 on the 1-px ring only
 
-    alpha = arr[..., 3].astype(np.float64)
-    alpha[filled] = 0
-    distance = np.linalg.norm(rgb.astype(np.float64) - background, axis=-1)
-    faded = np.clip(distance / (3 * CORNER_TOLERANCE), 0, 1) * 255
-    alpha[ring] = np.minimum(alpha[ring], faded[ring])
-    arr[..., 3] = np.round(alpha).astype(np.uint8)
-    return Image.fromarray(arr)
+    alpha = np.array(rgba.getchannel("A"))
+    cv2.bitwise_and(alpha, cv2.bitwise_not(filled), dst=alpha)
+    for y0 in range(0, h, _BAND_ROWS):
+        on_ring = ring[y0:y0 + _BAND_ROWS] > 0
+        if not on_ring.any():
+            continue
+        distance = np.linalg.norm(rgb[y0:y0 + _BAND_ROWS][on_ring].astype(np.float32) - background, axis=1)
+        faded = np.round(np.clip(distance / (3 * CORNER_TOLERANCE), 0, 1) * 255).astype(np.uint8)
+        band = alpha[y0:y0 + _BAND_ROWS]
+        band[on_ring] = np.minimum(band[on_ring], faded)
+    cleared = rgba.copy()
+    cleared.putalpha(Image.fromarray(alpha))
+    return cleared
 
 
+@_memory_guard
 def clean_raster(data: bytes) -> tuple[Image.Image, list[str]]:
     """A PNG or JPG as RGBA cropped to its ink. Transparency is kept; otherwise a uniform background is removed or,
     failing that, the image stays opaque with BG_KEPT. The size is checked from the header, before decoding."""
     try:
-        img = Image.open(io.BytesIO(data), formats=["PNG", "JPEG"])
+        img = _open_image(data, ["PNG", "JPEG"])
     except Image.DecompressionBombError:
         raise ArtworkError(TOO_MANY_PIXELS) from None
     except (OSError, SyntaxError, ValueError):
@@ -376,15 +525,15 @@ def clean_raster(data: bytes) -> tuple[Image.Image, list[str]]:
     except (OSError, SyntaxError, ValueError):
         raise ArtworkError(BAD_IMAGE) from None
 
-    warnings = []
-    if np.asarray(rgba.getchannel("A")).min() == 255:
+    notes = []
+    if rgba.getchannel("A").getextrema()[0] == 255:
         cleared = remove_background(rgba)
         if cleared is None:
-            warnings.append(BG_KEPT)
+            notes.append(BG_KEPT)
         else:
             rgba = cleared
-            warnings.append(BG_REMOVED)
-    return _crop_to_ink(rgba), warnings
+            notes.append(BG_REMOVED)
+    return _crop_to_ink(rgba), notes
 
 
 def ref_image(rgba: Image.Image) -> Image.Image:
@@ -403,10 +552,31 @@ def ref_image(rgba: Image.Image) -> Image.Image:
 
 # --- ink ----------------------------------------------------------------------------------------
 
+_LAB_CHUNK = 262_144
+
+
+def _ink_sample(rgba: Image.Image) -> np.ndarray:
+    """RGBA pixels, nearest-neighbour sampled down to at most INK_SAMPLE_PIXELS: exact colours and alpha, no blends."""
+    n = rgba.width * rgba.height
+    if n > INK_SAMPLE_PIXELS:
+        scale = (INK_SAMPLE_PIXELS / n) ** 0.5
+        size = (max(1, int(rgba.width * scale)), max(1, int(rgba.height * scale)))
+        rgba = rgba.resize(size, Image.Resampling.NEAREST)
+    return np.asarray(rgba.convert("RGBA"))
+
+
+def _lab32(rgb: np.ndarray) -> np.ndarray:
+    """sRGB (N, 3) uint8 to Lab float32, in chunks so the float64 maths never spans the whole sample."""
+    lab = np.empty((len(rgb), 3), np.float32)
+    for i in range(0, len(rgb), _LAB_CHUNK):
+        lab[i:i + _LAB_CHUNK] = srgb_to_lab(rgb[i:i + _LAB_CHUNK])
+    return lab
+
+
 def _ink_clusters(rgba: Image.Image) -> list[tuple[str, float, float]]:
     """(hex, share, L*) per ink, largest share first. Only solid pixels count, so a halo or anti-aliased fringe is
     not ink (falls back to every visible pixel only when nothing is solid)."""
-    arr = np.asarray(rgba.convert("RGBA"))
+    arr = _ink_sample(rgba)
     alpha = arr[..., 3]
     px = arr[..., :3][alpha >= SOLID_ALPHA]
     if not len(px):
@@ -415,7 +585,7 @@ def _ink_clusters(rgba: Image.Image) -> list[tuple[str, float, float]]:
         return []
     packed = (px[:, 0].astype(np.uint32) << 16) | (px[:, 1].astype(np.uint32) << 8) | px[:, 2]
     k = min(MAX_COLOURS, len(np.unique(packed)))
-    lab = srgb_to_lab(px).astype(np.float32)
+    lab = _lab32(px)
     if k == 1:
         labels = np.zeros(len(px), int)
         centres = lab.mean(axis=0, keepdims=True)
@@ -451,19 +621,25 @@ def _ink_clusters(rgba: Image.Image) -> list[tuple[str, float, float]]:
     return sorted(inks, key=lambda ink: -ink[1])
 
 
+@_memory_guard
+def ink_profile(rgba: Image.Image) -> tuple[list[str], str]:
+    """(colours, tone) in one pass. Colours: hex of each solid ink (median of its cluster), largest share first;
+    inks under MIN_SHARE are dropped. Tone, "dark" or "light": the garment tone the ink suits. Light ink
+    (share-weighted mean L* >= 50) suits dark; no visible ink at all gives "light"."""
+    inks = _ink_clusters(rgba)
+    colours = [hex_ for hex_, _, _ in inks]
+    if not inks:
+        return colours, "light"
+    mean_l = sum(share * l for _, share, l in inks) / sum(share for _, share, _ in inks)
+    return colours, "dark" if mean_l >= 50 else "light"
+
+
 def ink_colours(rgba: Image.Image) -> list[str]:
-    """Hex of each solid ink (median of its cluster), largest share first; inks under MIN_SHARE are dropped."""
-    return [hex_ for hex_, _, _ in _ink_clusters(rgba)]
+    return ink_profile(rgba)[0]
 
 
 def garment_tone(rgba: Image.Image) -> str:
-    """"dark" or "light": the garment tone the ink suits. Light ink (share-weighted mean L* >= 50) suits dark; no
-    visible ink at all gives "light"."""
-    inks = _ink_clusters(rgba)
-    if not inks:
-        return "light"
-    mean_l = sum(share * l for _, share, l in inks) / sum(share for _, share, _ in inks)
-    return "dark" if mean_l >= 50 else "light"
+    return ink_profile(rgba)[1]
 
 
 def ppi_at(width_px: int, size_cm: float) -> float:
@@ -480,26 +656,79 @@ def sharp_up_to_cm(width_px: int) -> float:
 @dataclass
 class PdfArt:
     pages: int
-    vector: bool  # page 1 is vector artwork
+    vector: bool  # page 1 is vector artwork: no picture anywhere on it
     svg: bytes | None  # sanitised SVG of page 1 (vector only)
-    raster: bytes | None  # PNG bytes of page 1's picture (raster only)
+    raster: bytes | None  # PNG of page 1's picture (a scan) or of the cropped page (raster only)
     page_png: bytes  # the comparison preview
     warnings: list[str] = field(default_factory=list)
 
 
-def _on_page(r, width: float, height: float) -> bool:
-    return (all(np.isfinite(v) for v in (r[0], r[1], r[2], r[3]))
-            and r[2] >= 0 and r[0] <= width and r[3] >= 0 and r[1] <= height)
+_PDF_ERRORS = frozenset({BAD_PDF, PDF_LOCKED, TOO_MANY_PIXELS, NO_ART})
+_PDF_NOTES = frozenset({EMBEDDED_PICTURE, LIVE_TEXT})
+_PDF_PAGES_NOTE = re.compile(r"This PDF has \d+ pages; only page 1 is used\.\Z")
 
 
-def _overlap(r, a) -> float:
-    return max(0.0, min(r[2], a[2]) - max(r[0], a[0])) * max(0.0, min(r[3], a[3]) - max(r[1], a[1]))
-
-
+@_memory_guard
 def read_pdf(data: bytes) -> PdfArt:
-    """Page 1 of a PDF as artwork: vector (sanitised SVG) or raster (its picture), plus a PNG preview."""
+    """Page 1 of a PDF as artwork: vector (sanitised SVG) or raster (a PNG), plus a PNG preview.
+
+    MuPDF runs in a child process with PDF_TIMEOUT_S and no keys in its environment: a 1.5 KB PDF can keep it busy
+    for minutes, and inside the studio it would hold the whole server. Past the timeout the answer is PDF_SLOW; a
+    crash, or anything but our own reply, is BAD_PDF."""
+    try:
+        proc = _run_child(_PDF_CHILD, [_REPO, json.dumps({"max_pixels": MAX_PIXELS})], data, PDF_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise ArtworkError(PDF_SLOW) from None
+    head, newline, body = proc.stdout.partition(b"\n")
+    try:
+        if proc.returncode != 0 or not newline:
+            raise ValueError("no reply")
+        reply = json.loads(head)
+        if "error" in reply:
+            raise ArtworkError(reply["error"] if reply["error"] in _PDF_ERRORS else BAD_PDF)
+        parts, pos = [], 0
+        for size in reply["sizes"]:
+            parts.append(None if size < 0 else body[pos:pos + size])
+            pos += max(size, 0)
+        notes = list(reply["warnings"])
+        if (pos != len(body) or len(parts) != 3 or not parts[2]
+                or not all(n in _PDF_NOTES or _PDF_PAGES_NOTE.match(n) for n in notes)):
+            raise ValueError("unexpected reply")
+        return PdfArt(int(reply["pages"]), bool(reply["vector"]), parts[0], parts[1], parts[2], notes)
+    except ArtworkError:
+        raise
+    except (ValueError, KeyError, TypeError):
+        raise ArtworkError(BAD_PDF) from None
+
+
+def _pdf_child(data: bytes, limits: str, out) -> None:
+    """The PDF child's work: read the PDF, then write one JSON line and the payloads to `out`."""
+    global MAX_PIXELS
+    MAX_PIXELS = int(json.loads(limits)["max_pixels"])  # the parent's limit, so tests that lower it reach the child
+    payloads: tuple = ()
+    try:
+        art = _read_pdf_here(data)
+        payloads = (art.svg, art.raster, art.page_png)
+        reply = {"pages": art.pages, "vector": art.vector, "warnings": art.warnings,
+                 "sizes": [-1 if p is None else len(p) for p in payloads]}
+    except ArtworkError as e:
+        reply = {"error": str(e)}
+    except MemoryError:
+        reply = {"error": TOO_MANY_PIXELS}
+    except Exception:  # anything else MuPDF or we raise: the page says the PDF can't be read
+        reply = {"error": BAD_PDF}
+    out.write(json.dumps(reply).encode("utf-8") + b"\n")
+    for p in payloads:
+        if p:
+            out.write(p)
+    out.flush()
+
+
+def _read_pdf_here(data: bytes) -> PdfArt:
     import pymupdf
 
+    pymupdf.TOOLS.mupdf_display_errors(False)
+    pymupdf.TOOLS.mupdf_display_warnings(False)
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
     except Exception as e:  # MuPDF raises several types for a damaged file
@@ -511,19 +740,80 @@ def read_pdf(data: bytes) -> PdfArt:
             return _read_page_one(pymupdf, doc)
         except ArtworkError:
             raise
+        except MemoryError:
+            raise ArtworkError(TOO_MANY_PIXELS) from None
         except Exception as e:
             raise ArtworkError(BAD_PDF) from e
+
+
+def _on_page(r, width: float, height: float) -> bool:
+    return (all(np.isfinite(v) for v in (r[0], r[1], r[2], r[3]))
+            and r[2] >= 0 and r[0] <= width and r[3] >= 0 and r[1] <= height)
+
+
+def _overlap(r, a) -> float:
+    return max(0.0, min(r[2], a[2]) - max(r[0], a[0])) * max(0.0, min(r[3], a[3]) - max(r[1], a[1]))
+
+
+def _mask_pixels(doc, xref: int) -> int:
+    """Pixels in the image's soft mask and explicit mask, read from their /Width and /Height without decoding."""
+    total = 0
+    for key in ("SMask", "Mask"):
+        kind, value = doc.xref_get_key(xref, key)
+        if kind != "xref":  # absent, or a colour-key array: nothing to decode
+            continue
+        mask = int(value.split()[0])
+        try:
+            width, height = (int(float(doc.xref_get_key(mask, k)[1])) for k in ("Width", "Height"))
+        except ValueError:
+            raise ArtworkError(BAD_PDF) from None
+        total += max(width, 0) * max(height, 0)
+    return total
+
+
+def _pix_image(pymupdf, pix) -> Image.Image:
+    if pix.colorspace is None or pix.colorspace.n not in (1, 3):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)  # CMYK and the like: PNG holds grey or RGB
+    mode = ("L" if pix.colorspace.n == 1 else "RGB") + ("A" if pix.alpha else "")
+    return Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+
+
+def _picture_png(pymupdf, doc, img) -> bytes:
+    """A scan's picture at its own resolution, with its soft mask as alpha (resampled when the sizes differ)."""
+    xref, smask = img[0], img[1]
+    picture = _pix_image(pymupdf, pymupdf.Pixmap(doc, xref))
+    if smask and "A" not in picture.mode:
+        try:
+            mask = _pix_image(pymupdf, pymupdf.Pixmap(doc, smask)).convert("L")
+            if mask.size != picture.size:
+                mask = mask.resize(picture.size, Image.Resampling.BILINEAR)
+            picture.putalpha(mask)
+        except Exception:  # MuPDF raises its own error types; a mask we can't apply leaves the picture opaque
+            pass
+    buf = io.BytesIO()
+    picture.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _render_page(pymupdf, page, longest_px: int, alpha: bool) -> bytes:
+    """The (cropped) page as PNG, longest side longest_px, never finer than MAX_RENDER_ZOOM or over MAX_PIXELS."""
+    width, height = page.rect.width, page.rect.height
+    zoom = min(longest_px / max(width, height), MAX_RENDER_ZOOM, (MAX_PIXELS / (width * height)) ** 0.5)
+    return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=alpha).tobytes("png")
 
 
 def _read_page_one(pymupdf, doc) -> PdfArt:
     pages = doc.page_count
     if pages < 1:
         raise ArtworkError(BAD_PDF)
-    warnings = [PDF_PAGES.format(n=pages)] if pages > 1 else []
+    notes = [PDF_PAGES.format(n=pages)] if pages > 1 else []
     page = doc[0]
-    images = page.get_images(full=True)
-    if any(img[2] * img[3] > MAX_PIXELS for img in images):  # checked before MuPDF decodes any of them
-        raise ArtworkError(TOO_MANY_PIXELS)
+    images = list({img[0]: img for img in page.get_images(full=True)}.values())  # one entry per image object
+    used = 0
+    for img in images:  # one running total, masks included, before MuPDF decodes any of them
+        used += img[2] * img[3] + _mask_pixels(doc, img[0])
+        if used > MAX_PIXELS:
+            raise ArtworkError(TOO_MANY_PIXELS)
 
     # get_drawings, get_text and get_image_rects all report unrotated coordinates from the cropbox's top-left
     box = page.cropbox
@@ -542,34 +832,26 @@ def _read_page_one(pymupdf, doc) -> PdfArt:
     if area_size <= 0:
         raise ArtworkError(NO_ART)
 
-    biggest = max(placed, key=lambda p: _overlap(p[1], area), default=None)
-    raster = biggest is not None and (_overlap(biggest[1], area) >= PDF_RASTER_COVER * area_size
-                                      or not (drawn or text))
-
     crop = pymupdf.Rect(area[0] + box.x0, area[1] + box.y0, area[2] + box.x0, area[3] + box.y0) & page.mediabox
     try:
         page.set_cropbox(crop)
     except ValueError:
         pass  # odd page boxes: keep the whole page; the artwork is cropped to its ink later anyway
-    zoom = PREVIEW_PX / max(page.rect.width, page.rect.height)
-    page_png = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
+    page_png = _render_page(pymupdf, page, PREVIEW_PX, alpha=False)
 
-    if raster:
-        xref, smask = biggest[0][0], biggest[0][1]
-        pix = pymupdf.Pixmap(doc, xref)  # the picture at its own resolution
-        if pix.colorspace is not None and pix.colorspace.n not in (1, 3):
-            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)  # CMYK and the like: PNG holds grey or RGB
-        if smask and not pix.alpha:
-            try:
-                pix = pymupdf.Pixmap(pix, pymupdf.Pixmap(doc, smask))
-            except (RuntimeError, ValueError):
-                pass  # a soft mask that does not fit its image: keep the picture opaque
-        return PdfArt(pages, False, None, pix.tobytes("png"), page_png, warnings)
-
-    try:
-        svg, svg_warnings = clean_svg(page.get_svg_image(text_as_path=True).encode("utf-8"))
-    except ArtworkError as e:
-        if str(e) == BAD_SVG:  # the client sent a PDF; an SVG message would only confuse
-            raise ArtworkError(BAD_PDF) from e
-        raise
-    return PdfArt(pages, True, svg, None, page_png, warnings + svg_warnings)
+    if placed:
+        biggest = max(placed, key=lambda p: _overlap(p[1], area))
+        if _overlap(biggest[1], area) >= PDF_RASTER_COVER * area_size:  # a scan: the picture is the artwork
+            return PdfArt(pages, False, None, _picture_png(pymupdf, doc, biggest[0]), page_png, notes)
+    else:  # no listed image, but the SVG can still hold one (an inline image, a shading)
+        try:
+            svg, svg_notes = _clean_svg(page.get_svg_image(text_as_path=True).encode("utf-8"), MAX_PIXELS - used)
+        except ArtworkError as e:
+            if str(e) == BAD_SVG:  # the client sent a PDF; an SVG message would only confuse
+                raise ArtworkError(BAD_PDF) from e
+            raise
+        if EMBEDDED_PICTURE not in svg_notes:
+            return PdfArt(pages, True, svg, None, page_png, notes + svg_notes)
+    # a picture mixed into the page (on a background rectangle, beside vector art): the cropped page, as raster
+    return PdfArt(pages, False, None, _render_page(pymupdf, page, PICTURE_PX, alpha=True), page_png,
+                  notes + [EMBEDDED_PICTURE])

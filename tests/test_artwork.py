@@ -2,7 +2,11 @@
 import base64
 import io
 import re
+import subprocess
+import sys
 import time
+import tracemalloc
+import warnings
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -13,9 +17,10 @@ from PIL import Image, ImageDraw
 
 from pipeline import artwork
 from pipeline.artwork import (
-    BAD_PDF, BAD_SVG, BG_KEPT, BG_REMOVED, EMPTY, LIVE_TEXT, MAX_PIXELS, MAX_SVG_DEPTH, MAX_UPLOAD_BYTES, MISMATCH,
-    NO_ART, PDF_LOCKED, TOO_BIG, TOO_MANY_PIXELS, WRONG_TYPE, ArtworkError, clean_raster, clean_svg, garment_tone,
-    ink_colours, ppi_at, rasterize_svg, read_pdf, ref_image, sharp_up_to_cm, sniff,
+    BAD_PDF, BAD_SVG, BG_KEPT, BG_REMOVED, EMBEDDED_PICTURE, EMPTY, LIVE_TEXT, MAX_SVG_DEPTH, MAX_SVG_ELEMENTS,
+    MAX_UPLOAD_BYTES, MISMATCH, NO_ART, PDF_LOCKED, PDF_SLOW, TOO_BIG, TOO_MANY_PIXELS, WRONG_TYPE, ArtworkError,
+    clean_raster, clean_svg, garment_tone, ink_colours, ink_profile, ppi_at, rasterize_svg, read_pdf, ref_image,
+    remove_background, sharp_up_to_cm, sniff, svg_has_picture,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,6 +82,10 @@ def test_sniff_types_and_extension_must_agree():
     assert sniff(b"%PDF-1.7\n", "folder/x.pdf") == "pdf"
     prolog = '\ufeff<?xml version="1.0"?>\n<!-- made by hand -->\n<!DOCTYPE svg>\n' + HEAD + "</svg>"
     assert sniff(prolog.encode("utf-8"), "x.svg") == "svg"
+    # an SVG in another encoding is an SVG we can't accept, not a misnamed file
+    refused(BAD_SVG, sniff, (HEAD + "<text>caf\u00e9</text></svg>").encode("latin-1"), "x.svg")
+    refused(BAD_SVG, sniff, (HEAD + "</svg>").encode("utf-16"), "x.svg")
+    refused(MISMATCH, sniff, gif, "x.svg")
 
 
 # --- SVG ----------------------------------------------------------------------------------------
@@ -120,6 +129,7 @@ def tiny_png_b64() -> str:
     f'<svg:script xmlns:svg="{SVG_NS}">alert(1)</svg:script>',
     '<html:script xmlns:html="http://www.w3.org/1999/xhtml">alert(1)</html:script>',
     '<html:iframe xmlns:html="http://www.w3.org/1999/xhtml" src="http://evil.example/"/>',  # any foreign element
+    '<image src="http://evil.example/x.png" width="1" height="1"/>',  # src is never an SVG attribute
     '<rect width="1" height="1" style="fill: \\75 rl(http://evil.example/x)"/>',  # CSS escape for "url"
     '<rect width="1" height="1" fill="url(http://evil.example/p.svg#g)"/>',
     '<rect width="1" height="1" style="background-image: image-set(\'http://evil.example/x.png\' 1x)"/>',
@@ -133,6 +143,15 @@ def test_hostile_svg_variants_are_stripped(body):
     out, _ = clean_svg((HEAD + '<rect id="a" width="1" height="1"/>' + body + "</svg>").encode("utf-8"))
     root = assert_clean(out)
     assert all(local(el.tag) not in {"set", "animate"} for el in root.iter())
+
+
+def test_svg_picture_inside_is_raster_artwork():
+    """Controller ruling: a picture inside a file makes it raster artwork (CLAUDE.md composites only real vectors)."""
+    picture = (HEAD + f'<image href="data:image/png;base64,{tiny_png_b64()}" width="100" height="100"/></svg>').encode()
+    _, warnings_ = clean_svg(picture)
+    assert warnings_ == [EMBEDDED_PICTURE]
+    assert svg_has_picture(picture) is True
+    assert svg_has_picture((HEAD + '<rect width="1" height="1"/><use href="#a"/></svg>').encode()) is False
 
 
 def test_embedded_raster_kept_only_when_png_or_jpeg_and_small():
@@ -173,14 +192,60 @@ def test_svg_with_doctype_or_broken_xml_is_refused(data):
     refused(BAD_SVG, clean_svg, data)
 
 
+STALL_CHILD = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from pipeline import artwork
+try:
+    artwork.sniff(("<!DOCTYPE svg " + "[a]" * 40).encode(), "x.svg")
+except artwork.ArtworkError:
+    pass
+head = '<svg xmlns="http://www.w3.org/2000/svg">'
+out, _ = artwork.clean_svg((head + '<rect style="fill: url(' + " " * 1_000_000 + 'x"/></svg>').encode())
+assert b"style" not in out
+"""
+
+
 def test_hostile_text_cannot_stall_the_parsers():
-    """Before the regexes were made possessive, 26 DOCTYPE groups took about 2.5 s and grew 2x per group (sniff runs on
-    every upload), and 60k spaces inside url( took about 3.5 s and grew with the square."""
+    """With backtracking regexes, 40 DOCTYPE groups take hours (2x per group; sniff runs on every upload) and 1M spaces
+    inside url( about 1,000 s. Fixed, both take milliseconds. A child process keeps a regression from hanging the
+    suite, and its 60 s limit is generous."""
+    try:
+        proc = subprocess.run([sys.executable, "-I", "-c", STALL_CHILD, str(ROOT)], capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        pytest.fail("hostile text made a parser backtrack for over 60 s: a regex reading untrusted text is not linear")
+    assert proc.returncode == 0, proc.stderr.decode()[-500:]
+
+
+def test_svg_cleaning_stays_linear():
+    """Dropping elements one by one was quadratic: 100k <g/><set/> pairs (1 MB) took 135 s."""
+    pairs = 95_000  # about 1 MB
     started = time.perf_counter()
-    refused(MISMATCH, sniff, ("<!DOCTYPE svg " + "[a]" * 26).encode(), "x.svg")
-    out, _ = clean_svg((HEAD + '<rect width="1" height="1" style="fill: url(' + " " * 60_000 + 'x"/></svg>').encode())
-    assert "style" not in out.decode()
-    assert time.perf_counter() - started < 1.0
+    out, _ = clean_svg((HEAD + "<g/><set/>" * pairs + "</svg>").encode())
+    elapsed = time.perf_counter() - started
+    assert out.count(b"<g />") == pairs and b"<set" not in out
+    assert elapsed < 2.0, f"cleaning 1 MB took {elapsed:.1f} s: dropping elements must be one pass per parent"
+
+
+def test_svg_element_count_is_capped():
+    refused(BAD_SVG, clean_svg, (HEAD + "<g/>" * MAX_SVG_ELEMENTS + "</svg>").encode())  # the root makes one more
+    out, _ = clean_svg((HEAD + "<g/>" * (MAX_SVG_ELEMENTS - 1) + "</svg>").encode())
+    assert out.count(b"<g />") == MAX_SVG_ELEMENTS - 1
+
+
+ILLUSTRATOR_HEAD = ('<?xml version="1.0" encoding="utf-8"?>\n<!-- Generator: Adobe Illustrator 16.0.0 -->\n'
+                    '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n')
+
+
+def test_public_svg_doctype_is_allowed_and_removed():
+    data = (ILLUSTRATOR_HEAD + HEAD + '<rect width="10" height="10" fill="#123456"/></svg>').encode()
+    assert sniff(data, "logo.svg") == "svg"
+    out, warnings_ = clean_svg(data)
+    assert b"DOCTYPE" not in out and b"#123456" in out and warnings_ == []
+    for doctype in ('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd" [<!ENTITY a "x">]>',  # internal subset
+                    '<!DOCTYPE svg SYSTEM "file:///C:/Windows/win.ini">',  # not a public SVG DTD
+                    '<!DOCTYPE svg PUBLIC "-//EVIL//DTD X//EN" "http://evil.example/x.dtd">'):
+        refused(BAD_SVG, clean_svg, (doctype + HEAD + "</svg>").encode())
 
 
 def test_svg_live_text_warns():
@@ -221,8 +286,11 @@ def test_svg_that_crashes_the_renderer_is_refused(tmp_path):
     refused(BAD_SVG, rasterize_svg, svg)
 
 
-def test_render_child_never_gets_the_keys(tmp_path, monkeypatch):
-    for key in ("GEMINI_API_KEY", "CLOUDFLARE_API_TOKEN", "STUDIO_OWNER_ANTHROPIC_API_KEY"):
+KEY_NAMES = ("GEMINI_API_KEY", "CLOUDFLARE_API_TOKEN", "STUDIO_OWNER_ANTHROPIC_API_KEY")
+
+
+def test_children_never_get_the_keys(tmp_path, monkeypatch):
+    for key in KEY_NAMES:
         monkeypatch.setenv(key, "sentinel-not-a-key")
     seen, real_run = [], artwork.subprocess.run
 
@@ -235,7 +303,22 @@ def test_render_child_never_gets_the_keys(tmp_path, monkeypatch):
     svg.write_text(f'<svg xmlns="{SVG_NS}" width="10" height="10"><circle cx="5" cy="5" r="3"/></svg>', encoding="utf-8")
     rgba, _ = rasterize_svg(svg)
     assert rgba.size == (720, 720)
-    assert seen and "sentinel-not-a-key" not in seen[0].values()
+    assert read_pdf(vector_pdf()).vector is True
+    assert len(seen) == 2  # the resvg child and the PDF child
+    for env in seen:
+        assert not set(KEY_NAMES) & set(env) and "sentinel-not-a-key" not in env.values()
+
+
+def test_render_canvas_is_bounded(tmp_path):
+    """resvg fits the art in 1200 x 4800: a sliver-thin viewBox (or nested opacity layers on it) can't ask for a huge
+    canvas. Wide and ordinary art stays exactly 1200 wide. (Each rect fills half its canvas, so the corners disagree
+    and nothing is taken for a background.)"""
+    tall = tmp_path / "tall.svg"
+    tall.write_text(f'<svg xmlns="{SVG_NS}" viewBox="0 0 1 100"><rect width="1" height="50"/></svg>', encoding="utf-8")
+    assert rasterize_svg(tall)[0].size == (48, 2400)  # canvas 48 x 4800 (it was 333 x 33,333)
+    wide = tmp_path / "wide.svg"
+    wide.write_text(f'<svg xmlns="{SVG_NS}" viewBox="0 0 100 1"><rect width="50" height="1"/></svg>', encoding="utf-8")
+    assert rasterize_svg(wide)[0].size == (600, 12)  # canvas 1200 x 12
 
 
 def test_rasterize_svg_resanitises_its_input(tmp_path):
@@ -254,12 +337,16 @@ def test_rasterize_svg_resanitises_its_input(tmp_path):
 
 # --- PDF ----------------------------------------------------------------------------------------
 
-def test_vector_pdf_converts_to_svg():
+def vector_pdf() -> bytes:
     doc = pymupdf.open()
     page = doc.new_page(width=400, height=300)
     page.draw_rect(pymupdf.Rect(50, 60, 200, 160), color=None, fill=(0.8, 0.1, 0.1))
     page.insert_text((60, 220), "ACME", fontsize=30)
-    art = read_pdf(doc.tobytes())
+    return doc.tobytes()
+
+
+def test_vector_pdf_converts_to_svg():
+    art = read_pdf(vector_pdf())
     assert art.pages == 1 and art.vector is True and art.raster is None
     again, _ = clean_svg(art.svg)
     assert ET.fromstring(again) is not None and b"<text" not in art.svg  # text drawn as outlines
@@ -281,6 +368,7 @@ def test_scanned_pdf_is_raster_artwork():
     art = read_pdf(doc.tobytes())
     assert art.vector is False and art.svg is None
     assert Image.open(io.BytesIO(art.raster)).size == (640, 480)
+    assert art.warnings == []  # a scan is plainly a picture; EMBEDDED_PICTURE is for pictures mixed into a page
     Image.open(io.BytesIO(art.page_png)).load()
 
 
@@ -305,8 +393,109 @@ def test_pdf_image_over_the_pixel_limit_refused(monkeypatch):
     doc = pymupdf.open()
     page = doc.new_page()
     page.insert_image(page.rect, stream=encoded(Image.new("RGB", (200, 100), "red")))
-    monkeypatch.setattr(artwork, "MAX_PIXELS", 200 * 100 - 1)
+    monkeypatch.setattr(artwork, "MAX_PIXELS", 200 * 100 - 1)  # the child gets the limit from the parent
     refused(TOO_MANY_PIXELS, read_pdf, doc.tobytes())
+
+
+def fill_bomb(rect: bytes, ops: int = 20_000) -> bytes:
+    """A 1.5 KB PDF whose content stream repeats one filled rectangle `ops` times."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=600)
+    page.draw_rect(pymupdf.Rect(10, 10, 20, 20), color=None, fill=(0, 0, 0))
+    doc.update_stream(page.get_contents()[0], b"0 0 0 rg\n" + (rect + b" re f\n") * ops, compress=True)
+    return doc.tobytes(garbage=0)
+
+
+def test_pdf_that_takes_too_long_is_refused(monkeypatch):
+    """20,000 full-page fills: 65 s for MuPDF to draw the preview, in a process the studio can't interrupt. It runs in a
+    child with a timeout, so the studio gets a plain refusal instead of freezing."""
+    monkeypatch.setattr(artwork, "PDF_TIMEOUT_S", 3)
+    started = time.perf_counter()
+    refused(PDF_SLOW, read_pdf, fill_bomb(b"0 0 600 600"))
+    assert time.perf_counter() - started < 20
+
+
+def test_pdf_preview_zoom_is_bounded():
+    """A tiny crop no longer means a huge zoom (it was 230x here and took 60 s): at most MAX_RENDER_ZOOM."""
+    art = read_pdf(fill_bomb(b"10 10 5 5"))
+    assert art.vector is True
+    preview = Image.open(io.BytesIO(art.page_png))
+    assert max(preview.size) <= artwork.MAX_RENDER_ZOOM * 11  # a 10.4 pt crop
+
+
+def test_pdf_child_failures_are_plain_errors(monkeypatch):
+    monkeypatch.setattr(artwork, "_PDF_CHILD", "import os; os._exit(3)")
+    refused(BAD_PDF, read_pdf, vector_pdf())
+    monkeypatch.setattr(artwork, "_PDF_CHILD", "import sys; sys.stdout.write('{\"error\": \"<b>not ours</b>\"}\\n')")
+    refused(BAD_PDF, read_pdf, vector_pdf())  # only our own messages reach the page
+    monkeypatch.setattr(artwork, "_PDF_CHILD", "print('garbage')")
+    refused(BAD_PDF, read_pdf, vector_pdf())
+
+
+def picture_with_mask(img_size: tuple[int, int], mask_size: tuple[int, int], mask: bytes) -> bytes:
+    """A PDF whose only image has its soft mask replaced by `mask` at `mask_size`."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=200)
+    page.insert_image(pymupdf.Rect(20, 20, 180, 180), stream=encoded(Image.new("RGBA", img_size, (90, 31, 43, 200))))
+    smask = page.get_images(full=True)[0][1]
+    doc.update_stream(smask, mask, compress=True)
+    doc.xref_set_key(smask, "Width", str(mask_size[0]))
+    doc.xref_set_key(smask, "Height", str(mask_size[1]))
+    doc.xref_set_key(smask, "DecodeParms", "null")
+    return doc.tobytes(garbage=0)
+
+
+def test_pdf_pixel_total_counts_masks_and_every_image(monkeypatch):
+    monkeypatch.setattr(artwork, "MAX_PIXELS", 10_000)
+    # a 10x10 picture (100 px) whose soft mask is 200x200 (40,000 px): the mask is what MuPDF would decode
+    refused(TOO_MANY_PIXELS, read_pdf, picture_with_mask((10, 10), (200, 200), b"\xff" * 200 * 200))
+    # 30 images of 40x40: each 1,600 px is under the 10,000 limit, together 48,000 px are over it
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=600)
+    for i in range(30):
+        x, y = (i % 10) * 50, (i // 10) * 50
+        page.insert_image(pymupdf.Rect(x, y, x + 40, y + 40), stream=encoded(Image.new("L", (40, 40), i * 8)))
+    refused(TOO_MANY_PIXELS, read_pdf, doc.tobytes())
+
+
+def test_pdf_soft_mask_of_another_size_is_resampled():
+    mask = Image.new("L", (50, 40), 0)
+    ImageDraw.Draw(mask).rectangle((25, 0, 49, 39), fill=255)  # left half clear, right half solid
+    art = read_pdf(picture_with_mask((100, 80), (50, 40), mask.tobytes()))
+    picture = Image.open(io.BytesIO(art.raster))
+    assert art.vector is False and picture.size == (100, 80) and picture.mode == "RGBA"
+    alpha = np.asarray(picture)[..., 3]
+    assert alpha[40, 10] == 0 and alpha[40, 90] == 255
+
+
+def picture_pdfs() -> dict[str, bytes]:
+    logo = Image.new("RGB", (300, 150), "white")
+    ImageDraw.Draw(logo).ellipse((20, 10, 280, 140), fill="#5A1F2B")
+    on_white = pymupdf.open()
+    page = on_white.new_page(width=612, height=792)
+    page.draw_rect(page.rect, color=None, fill=(1, 1, 1))  # the white page background Canva and Word exports draw
+    page.insert_image(pymupdf.Rect(206, 321, 406, 421), stream=encoded(logo))
+    mixed = pymupdf.open()
+    page = mixed.new_page(width=600, height=500)
+    page.draw_rect(pymupdf.Rect(50, 50, 550, 450), color=None, fill=(0.1, 0.2, 0.6))
+    page.insert_image(pymupdf.Rect(60, 60, 110, 110), stream=encoded(Image.new("RGB", (40, 40), "yellow")))
+    inline = pymupdf.open()  # an inline image: get_images doesn't list it, get_svg_image embeds it
+    page = inline.new_page(width=200, height=200)
+    page.draw_rect(pymupdf.Rect(10, 10, 190, 190), color=(0, 0, 0), width=2)
+    contents = page.get_contents()[0]
+    inline.update_stream(contents, inline.xref_stream(contents)
+                         + b"\nq 100 0 0 100 50 50 cm BI /W 2 /H 2 /CS /G /BPC 8 ID \x00\xff\xff\x00 EI Q\n")
+    return {"picture on a white page": on_white.tobytes(), "vector with a small picture": mixed.tobytes(),
+            "inline picture": inline.tobytes()}
+
+
+@pytest.mark.parametrize("name", ["picture on a white page", "vector with a small picture", "inline picture"])
+def test_pdf_with_any_picture_is_raster_artwork(name):
+    art = read_pdf(picture_pdfs()[name])
+    assert art.vector is False and art.svg is None
+    assert EMBEDDED_PICTURE in art.warnings
+    render = Image.open(io.BytesIO(art.raster))
+    assert max(render.size) == pytest.approx(2400, abs=1)  # the cropped page, not one image out of it
 
 
 # --- raster -------------------------------------------------------------------------------------
@@ -381,6 +570,62 @@ def test_raster_too_large_refused(monkeypatch):
     monkeypatch.setattr(Image.Image, "load", no_decoding)
     monkeypatch.setattr("PIL.ImageFile.ImageFile.load", no_decoding)
     refused(TOO_MANY_PIXELS, clean_raster, data)
+
+
+def test_pillow_bomb_warning_is_silenced():
+    """Our own MAX_PIXELS decides; Pillow's DecompressionBombWarning (over 89.5 MP) is noise in the logs."""
+    data = encoded(Image.new("1", (9600, 9600)))  # 92 MP
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        refused(TOO_MANY_PIXELS, clean_raster, data)
+    assert not [w for w in caught if issubclass(w.category, Image.DecompressionBombWarning)]
+
+
+def two_inks(width: int, height: int) -> Image.Image:
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, width * 7 // 10 - 1, height - 1), fill="#EDE6D6")
+    draw.rectangle((width * 7 // 10, 0, width - 1, height - 1), fill="#5A1F2B")
+    return img
+
+
+def traced_peak(fn, *args):
+    """fn's result and the peak numpy/Python memory it allocated (tracemalloc sees numpy arrays, not Pillow's)."""
+    tracemalloc.start()
+    try:
+        result = fn(*args)
+        return result, tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_ink_profile_of_a_large_image_is_bounded():
+    """Colours and tone come from a <= 1.5 MP sample in float32: same answer, a fraction of the memory (the full-size
+    float64 pass peaked at 1.34 GB for 10 MP)."""
+    small = two_inks(500, 400)
+    big = small.resize((5000, 4000), Image.Resampling.NEAREST)  # 20 MP, the same inks
+    (colours, tone), peak = traced_peak(ink_profile, big)
+    assert (colours, tone) == ink_profile(small) == (["#EDE6D6", "#5A1F2B"], "dark")
+    assert (ink_colours(big), garment_tone(big)) == (colours, tone)
+    assert peak < 150e6, f"ink_profile allocated {peak / 1e6:.0f} MB for 20 MP"
+
+
+def test_remove_background_memory_is_bounded():
+    big = navy_disc(400).resize((5000, 4000), Image.Resampling.NEAREST).convert("RGBA")  # opaque, 20 MP
+    cleared, peak = traced_peak(remove_background, big)
+    alpha = cleared.getchannel("A")
+    assert alpha.getpixel((0, 0)) == 0 and alpha.getpixel((2500, 2000)) == 255
+    assert peak < 300e6, f"remove_background allocated {peak / 1e6:.0f} MB for 20 MP"
+
+
+def test_memory_error_is_a_plain_refusal(monkeypatch):
+    def out_of_memory(*_args, **_kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr(artwork, "_lab32", out_of_memory)
+    refused(TOO_MANY_PIXELS, ink_profile, two_inks(50, 40))
+    monkeypatch.setattr(artwork, "remove_background", out_of_memory)
+    refused(TOO_MANY_PIXELS, clean_raster, encoded(navy_disc()))
 
 
 def test_unreadable_raster_refused():

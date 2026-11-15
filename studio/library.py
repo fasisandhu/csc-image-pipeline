@@ -22,7 +22,7 @@ from typing import Callable
 from PIL import Image
 
 from pipeline import compile as compiler
-from pipeline import finish, ledger, qa, repair
+from pipeline import finish, ledger, logo, qa, repair
 from pipeline.compile import ROOT, CompileError, compile_spec, load_json, resolve_colour
 from pipeline.providers.gemini import model_label
 from pipeline.specs import colour_id, load_recipes
@@ -233,26 +233,11 @@ def latest_check(steps: list[dict], latest: str | None) -> dict | None:
     return next((s for s in reversed(done) if latest and latest in (s["input"], s["output"])), None)
 
 
-def logo_cleared(spec: dict, steps: list[dict], latest: str | None) -> bool:
-    """Whether the latest image's logo may be approved or exported (CLAUDE.md: every logo either passes verification
-    or is composited from the real vector file). True when the shot has no design the model rendered
-    (generate_and_verify), when the latest image is a studio composite of the real artwork, or when the latest
-    image's newest finished check verified every rendered design: found, with no reason codes. A logo check that
-    never ran (a budget stop, an older image) does not clear it. Call inside ledger.snapshot()."""
-    rendered = [d for d in (spec.get("shot") or {}).get("decoration") or []
-                if d.get("render_mode") == "generate_and_verify"]
-    if not rendered:
-        return True
-    if not latest:
-        return False
-    entry = ledger.find(latest)
-    # a composite clears only while no AI repair has redrawn it (a repair keeps the composite as its root)
-    if entry is not None and _composite_made(entry) \
-            and not repair.repairs_made(entry.get("root") or entry.get("file")):
-        return True
-    check = latest_check(steps, latest)
-    decos = (((check or {}).get("result") or {}).get("logo") or {}).get("decorations") or []
-    return len(decos) == len(rendered) and all(d.get("found") and not d.get("codes") for d in decos)
+def logo_cleared(spec: dict, latest: str | None) -> bool:
+    """Whether the latest image's logo may be approved or exported: logo.gate, the rule the CLI's approve and export
+    follow too (CLAUDE.md: every logo either passes verification or is composited from the real vector file). A
+    logo check that never ran (a budget stop, an older image) does not clear it. Call inside ledger.snapshot()."""
+    return latest is not None and logo.gate(ROOT / latest, spec) is None
 
 
 # --- checks in plain words -----------------------------------------------------------------------
@@ -356,7 +341,7 @@ def review_item(job: dict, steps: list[dict]) -> dict:
     refusal = anchor_refusal(job, latest, entry)
     open_ = review in ACTIONABLE
     codes = change_codes(spec)
-    logo_ok = logo_cleared(spec, steps, latest)
+    logo_ok = logo_cleared(spec, latest)
     return {
         "id": job["id"], "user": job["user"], "created": job["created"], "updated": job["updated"],
         "answers": job.get("answers") or {}, "shot_id": shot_id, "words": shot_words(job),

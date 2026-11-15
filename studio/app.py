@@ -480,10 +480,10 @@ def _recorded(latest: str | None) -> bool:
     return True
 
 
-def _logo_refused(conn, job: dict, latest: str | None) -> JSONResponse | None:
+def _logo_refused(job: dict, latest: str | None) -> JSONResponse | None:
     """The 409 when the latest image's logo has not cleared its check (library.logo_cleared), else None."""
     with ledger.snapshot():
-        if library.logo_cleared(job["spec"], db.steps_for(conn, job["id"]), latest):
+        if library.logo_cleared(job["spec"], latest):
             return None
     return JSONResponse({"error": library.LOGO_NOT_CLEARED}, 409)
 
@@ -516,7 +516,7 @@ def approve(job_id: int, body: NoteIn, user: str = Depends(current_user)):
         if job is None:
             return _no_final(job_id)
         latest = _latest(conn, job)
-        if job["review"] in library.ACTIONABLE and (refused := _logo_refused(conn, job, latest)):
+        if job["review"] in library.ACTIONABLE and (refused := _logo_refused(job, latest)):
             return refused
         if job["review"] == "needs_person" and not note:
             return JSONResponse({"error": NOTE_NEEDED}, 422)
@@ -655,7 +655,7 @@ def approve_anchor(job_id: int, body: AnchorIn, user: str = Depends(current_user
             refusal = library.anchor_refusal(job, latest, ledger.find(latest) if latest else None)
         if refusal:
             return JSONResponse({"error": refusal}, 409)
-        if refused := _logo_refused(conn, job, latest):  # never decorated today (NOT_PLAIN): kept as a second lock
+        if refused := _logo_refused(job, latest):  # never decorated today (NOT_PLAIN): kept as a second lock
             return refused
         if job["review"] == "needs_person" and not note:
             return JSONResponse({"error": NOTE_NEEDED}, 422)
@@ -770,13 +770,15 @@ def export_image(job_id: int, body: ExportIn):
         return JSONResponse({"error": IMAGE_GONE}, 404)
     with ledger.snapshot():
         approved = library.approval(latest)
-        cleared = library.logo_cleared(job["spec"], steps, latest)
+        cleared = library.logo_cleared(job["spec"], latest)
     if approved is None:
         return JSONResponse({"error": APPROVE_FIRST}, 409)
     if not cleared:
         return JSONResponse({"error": library.LOGO_NOT_CLEARED}, 409)
     try:
         finish.export(ROOT / latest, body.pdf)
+    except finish.LogoNotCleared:  # its own logo gate (checked just above, the same rule): the studio's words
+        return JSONResponse({"error": library.LOGO_NOT_CLEARED}, 409)
     except SystemExit:  # its own approval check (checked just above): never let a CLI exit reach the server
         return JSONResponse({"error": APPROVE_FIRST}, 409)
     with ledger.snapshot():

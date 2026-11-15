@@ -6,6 +6,8 @@
     python -m pipeline.finish approve <image> [--note]  # record the user's approval
     python -m pipeline.finish reject <image> --note ""  # record a rejection; the note becomes a pending prompt rule
     python -m pipeline.finish export <image> [--pdf]    # approved only: WebP 1600/800/400 + alt text + caption
+
+Approve and export refuse an image whose logo has not cleared logo.gate (the rule the studio follows too).
 """
 from __future__ import annotations
 
@@ -19,13 +21,29 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import compile as compiler
-from . import ledger
+from . import ledger, logo
 from .colour import hex_to_rgb, lab_to_srgb, srgb_to_lab
 from .compile import load_json, resolve_colour
 from .qa import MASK_CACHE, colour_check, garment_mask, load_rgb, measure, rel, spec_path
 
 ROOT = ledger.ROOT
 WEBP_WIDTHS = (1600, 800, 400)
+
+
+class LogoNotCleared(SystemExit):
+    """The image's logo has not cleared logo.gate, so it is neither approved nor exported (CLAUDE.md: every logo
+    either passes verification or is composited from the real vector file). Nothing was written."""
+
+    def __init__(self, image: Path, reason: str):
+        super().__init__(f"error: {Path(image).name}: {reason}")
+
+
+def _check_logo(image: Path, spec: dict) -> None:
+    """Raise LogoNotCleared unless the image's logo clears logo.gate."""
+    with ledger.snapshot():
+        reason = logo.gate(image, spec)
+    if reason:
+        raise LogoNotCleared(image, reason)
 
 
 def _spec_for(image: Path) -> tuple[dict, dict]:
@@ -157,6 +175,10 @@ def alt_text(spec: dict) -> str:
 
 
 def export(image: Path, pdf: bool = False) -> Path:
+    """Approved only, and only once its logo clears logo.gate: the logo is checked first, so a failed logo is refused
+    with its own reason whether or not it was approved (an approval from before the gate included)."""
+    if (ledger.find(image) or {}).get("shot_id"):  # a logged render: its logo first, approved or not
+        _check_logo(image, _spec_for(image)[1])
     if not ledger.events(image, "approved"):
         raise SystemExit(f"error: {image.name} has no approval record; nothing is exported without approval")
     entry, spec = _spec_for(image)
@@ -221,8 +243,11 @@ def record_verdict(image: Path, verdict: str, note: str, by: str = "user") -> in
     """Record a person's verdict. `by` is who decided: "user" from this CLI, the studio user id from the page.
     A rejection's note becomes a pending prompt rule; returns its index in brand/prompt_rules.json, else None.
     The rejection and its rule are recorded both or neither: the rule is written first and taken back if the
-    rejection cannot be logged."""
+    rejection cannot be logged. An approval of an image whose logo has not cleared logo.gate raises LogoNotCleared
+    before anything is recorded; a rejection is always recorded."""
     entry, spec = _spec_for(image)
+    if verdict == "approved":
+        _check_logo(image, spec)
     event = {"event": verdict, "file": rel(image), "shot_id": entry["shot_id"], "by": by, "note": note}
     if not (verdict == "rejected" and note):
         ledger.record(event)

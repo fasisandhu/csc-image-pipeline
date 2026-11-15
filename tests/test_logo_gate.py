@@ -1,0 +1,304 @@
+"""The one logo rule (pipeline.logo.gate) the studio and the CLI share, and the strict logo.verify.
+
+In-memory ledger and a temporary specs folder: no paid calls, nothing written to out/log.jsonl. Images are small real
+files under out/finals (git-ignored) with zz-test names, removed afterwards together with their out/export folders.
+"""
+import json
+import shutil
+import sys
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+import dotenv
+import numpy as np
+import pytest
+from PIL import Image
+
+from pipeline import finish, ledger, logo, qa, repair
+from pipeline.providers import vision as vision_mod
+from pipeline.providers.vision import VisionResult
+from pipeline.specs import build_spec
+
+ROOT = Path(__file__).resolve().parents[1]
+PLAIN = {"purpose": "website", "catalogue": "pullover-oversized", "colour": "olive", "gsm": 380,
+         "recipe": "packshot-front", "decoration": "none"}
+DECORATED = {**PLAIN, "decoration": "design", "design": "oakmere-athletic", "technique": "3D puff embroidery",
+             "placement": "centre chest", "size_cm": 22}
+INK = (0xED, 0xE6, 0xD6)  # oakmere-athletic's first ink colour, #EDE6D6
+SELF = object()  # env.derived: the variant's own file
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    rows: list[dict] = []
+
+    def record(e):
+        rows.append({"ts": ledger.now().isoformat(timespec="seconds"), **ledger.tags(), **e})
+        return rows[-1]
+    monkeypatch.setattr(ledger, "entries", lambda: rows)
+    monkeypatch.setattr(ledger, "record", record)
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    real_spec_path = qa.spec_path
+
+    def spec_path(shot_id):
+        p = specs / f"{shot_id}.json"
+        return p if p.exists() else real_spec_path(shot_id)
+    monkeypatch.setattr(qa, "spec_path", spec_path)
+    monkeypatch.setattr(finish, "spec_path", spec_path)
+    s = SimpleNamespace(rows=rows, record=record, made=[], sids=[])
+
+    def image(name: str, size=(40, 50), colour=(90, 90, 60), suffix=".jpg") -> Path:
+        path = ROOT / "out" / "finals" / f"{name}{suffix}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", size, colour).save(path)
+        s.made.append(path)
+        return path
+    s.image = image
+
+    def shot(answers=DECORATED, size=(40, 50), colour=(90, 90, 60), suffix=".jpg", artwork=None):
+        """A logged final render of a new shot, with its spec in the temporary specs folder."""
+        sid = f"zz-test-{uuid.uuid4().hex[:8]}"
+        spec = build_spec(answers)
+        spec["shot"]["shot_id"] = spec["set"]["set_id"] = sid
+        if artwork:
+            spec["shot"]["decoration"][0]["artwork"] = artwork
+        (specs / f"{sid}.json").write_text(json.dumps(spec), encoding="utf-8")
+        path = image(f"{sid}_final", size, colour, suffix)
+        file = path.relative_to(ROOT).as_posix()
+        record({"shot_id": sid, "tier": "premium", "provider": "gemini", "model": "gemini-3-pro-image",
+                "phase": "final", "status": "ok", "file": file, "cost_usd": 0.134, "size": "2K", "aspect": "4:5"})
+        s.sids.append(sid)
+        return SimpleNamespace(sid=sid, spec=spec, path=path, file=file)
+    s.shot = shot
+
+    def derived(src, suffix: str, **fields) -> SimpleNamespace:
+        """A variant of `src` (a shot namespace or a derived one), logged with these fields; SELF is its own file."""
+        path = image(f"{Path(src.file).stem}_{suffix}")
+        file = path.relative_to(ROOT).as_posix()
+        fields = {k: file if v is SELF else v for k, v in fields.items()}
+        record({"shot_id": src.sid, "provider": "local", "status": "ok", "file": file, "cost_usd": 0.0, **fields})
+        return SimpleNamespace(sid=src.sid, spec=src.spec, path=path, file=file)
+    s.derived = derived
+    s.events = lambda kind: [r for r in rows if r.get("event") == kind]
+
+    yield s
+    for p in s.made:
+        p.unlink(missing_ok=True)
+    for sid in s.sids:
+        shutil.rmtree(ROOT / "out" / "export" / sid, ignore_errors=True)
+
+
+def verify_event(file: str, sid: str, codes=(), found=True, placements=("centre chest",)) -> dict:
+    """A logo_verify ledger event as logo.verify records it, one decoration per placement."""
+    decos = [{"placement": p, "found": found, "codes": list(codes)} for p in placements]
+    return {"event": "logo_verify", "file": file, "shot_id": sid,
+            "result": "fail" if codes or not found else "pass", "decorations": decos}
+
+
+def qa_event(file: str, sid: str) -> dict:
+    return {"event": "qa", "shot_id": sid, "file": file, "result": "pass", "reason_codes": []}
+
+
+# --- the gate ----------------------------------------------------------------------------------------------------
+def test_gate_leaves_undecorated_shots_alone(env):
+    s = env.shot(PLAIN)
+    assert logo.gate(s.path, s.spec) is None
+    assert logo.gate(ROOT / "out" / "finals" / "zz-test-never-logged.jpg", s.spec) is None  # nothing to clear
+
+
+PASS, FAIL, QA = "verify pass", "verify fail logo_text", "qa"
+
+
+@pytest.mark.parametrize("events, expected, two", [
+    ([], logo.NOT_CHECKED, False),
+    ([PASS], None, False),
+    ([PASS, QA], None, False),
+    ([FAIL], logo.NOT_PASSED, False),
+    ([PASS, QA, QA], logo.NOT_CHECKED, False),  # the newest check stopped before the logo (a budget stop)
+    ([FAIL, PASS], None, False),
+    ([PASS], logo.NOT_PASSED, True),  # one decoration found of two rendered
+    ([QA], logo.NOT_CHECKED, False),
+    ([FAIL, QA], logo.NOT_PASSED, False),
+])
+def test_gate_newest_check_decides(env, events, expected, two):
+    s = env.shot()
+    spec = s.spec
+    if two:
+        spec = json.loads(json.dumps(spec))
+        spec["shot"]["decoration"].append({**spec["shot"]["decoration"][0], "placement": "left chest", "size_cm": 9})
+    for e in events:
+        if e == QA:
+            env.record(qa_event(s.file, s.sid))
+        else:
+            env.record(verify_event(s.file, s.sid, codes=() if e == PASS else ["logo_text"]))
+    with ledger.snapshot():
+        assert logo.gate(s.path, spec) == expected
+
+
+def test_gate_reads_events_of_this_file_only(env):
+    """A check of another image, or of the same image after a move to out/reject (same file name), is matched by
+    file name."""
+    s, other = env.shot(), env.shot()
+    env.record(verify_event(other.file, other.sid))
+    assert logo.gate(s.path, s.spec) == logo.NOT_CHECKED
+    env.record(verify_event(s.file, s.sid))
+    moved = f"out/reject/{s.path.name}"
+    env.record({"event": "moved", "file": s.file, "moved_to": moved})
+    assert logo.gate(ROOT / moved, s.spec) is None
+
+
+def test_gate_follows_composite_lineage(env):
+    s = env.shot()
+    env.record(verify_event(s.file, s.sid, codes=["logo_text"]))
+    assert logo.gate(s.path, s.spec) == logo.NOT_PASSED
+
+    # a studio composite is its own root; its colour correction is made from it
+    comp = env.derived(s, "logo-oakmere-athletic-s1", phase="finish", op="composite", source=s.file, root=SELF)
+    cc =env.derived(comp, "cc", phase="finish", op="colour_correct", source=comp.file, root=comp.file)
+    for img in (comp, cc):
+        assert logo.made_from_composite(ledger.find(img.path)) is True
+        assert logo.gate(img.path, s.spec) is None
+
+    # an AI repair redrew the composite: its logo needs its own passing check
+    redrawn = env.derived(comp, "repair1", phase="repair", source=comp.file, root=comp.file, repair_of=comp.file)
+    assert logo.made_from_composite(ledger.find(redrawn.path)) is False
+    assert logo.gate(redrawn.path, s.spec) == logo.NOT_CHECKED
+    env.record(verify_event(redrawn.file, redrawn.sid))
+    assert logo.gate(redrawn.path, s.spec) is None
+
+    # a colour correction of a plain render is no composite: it needs its own check too
+    plain_cc = env.derived(s, "cc", phase="finish", op="colour_correct", source=s.file, root=s.file)
+    assert logo.made_from_composite(ledger.find(plain_cc.path)) is False
+    assert logo.gate(plain_cc.path, s.spec) == logo.NOT_CHECKED
+
+    # a CLI composite (not its own root) onto a render that was repaired before: the Nov 1 Oakmere case
+    g = env.shot()
+    g_r1 = env.derived(g, "repair1", phase="repair", root=g.file, repair_of=g.file)
+    cli = env.derived(g_r1, "logo-oakmere-athletic", phase="finish", op="composite", source=g_r1.file, root=g.file)
+    assert repair.repairs_made(g.file)  # the old studio rule refused this one
+    assert logo.gate(cli.path, g.spec) is None
+
+    # a broken loop in the links ends; an unlogged file is refused
+    loop = env.derived(s, "loop", phase="finish", op="colour_correct", source=SELF)
+    assert logo.made_from_composite(ledger.find(loop.path)) is False
+    assert logo.gate(ROOT / "out" / "finals" / "zz-test-never-logged.jpg", s.spec) == logo.NOT_LOGGED
+
+
+# --- the CLI: approve and export ---------------------------------------------------------------------------------
+def test_cli_refuses_an_uncleared_logo(env):
+    s = env.shot(size=(820, 1025))
+    env.record(verify_event(s.file, s.sid, codes=["logo_text"]))
+    with pytest.raises(finish.LogoNotCleared, match="did not pass its check") as e:
+        finish.record_verdict(s.path, "approved", "")
+    assert isinstance(e.value, SystemExit) and str(e.value) == f"error: {s.path.name}: {logo.NOT_PASSED}"
+    assert not env.events("approved")
+
+    env.record({"event": "approved", "file": s.file, "shot_id": s.sid, "by": "user", "note": "before plan 4"})
+    for pdf in (False, True):
+        with pytest.raises(finish.LogoNotCleared, match="did not pass its check"):
+            finish.export(s.path, pdf)
+    assert not (ROOT / "out" / "export" / s.sid).exists() and not env.events("exported")
+
+    assert finish.record_verdict(s.path, "rejected", "logo misspelled") == 0
+    assert env.events("rejected")[-1]["note"] == "logo misspelled"
+
+    never = env.shot(size=(820, 1025))  # approved, but its logo was never checked
+    env.record({"event": "approved", "file": never.file, "shot_id": never.sid, "by": "user", "note": ""})
+    with pytest.raises(finish.LogoNotCleared, match="has not been checked"):
+        finish.export(never.path)
+    assert not (ROOT / "out" / "export" / never.sid).exists()
+
+
+def test_cli_approves_and_exports_a_cleared_logo(env):
+    s = env.shot(size=(820, 1025))
+    env.record(verify_event(s.file, s.sid))
+    env.record(qa_event(s.file, s.sid))
+    finish.record_verdict(s.path, "approved", "")
+    assert env.events("approved")[-1]["file"] == s.file
+    out = finish.export(s.path)
+    assert out == ROOT / "out" / "export" / s.sid
+    assert sorted(p.name for p in out.iterdir()) == [f"{s.sid}-400.webp", f"{s.sid}-800.webp", f"{s.sid}.json"]
+    assert env.events("exported")[-1]["file"] == s.file
+
+
+def test_cli_unlogged_image_still_needs_approval(env, tmp_path):
+    with pytest.raises(SystemExit, match="no approval") as e:
+        finish.export(tmp_path / "x.jpg")
+    assert not isinstance(e.value, finish.LogoNotCleared)
+
+
+# --- verify: an unmeasured check fails, a design needs its record ------------------------------------------------
+BOX = [290, 300, 510, 400]  # 220 px wide: 22 cm on a 600 px torso of a 60 cm chest
+
+
+class FakeVision:
+    name, model, calls = "fake", "fake-vision", 0
+
+    def __init__(self):
+        pass
+
+    def estimate(self):
+        return {"cost_usd": 0.0}
+
+    def locate_and_read(self, image, what):
+        FakeVision.calls += 1
+        return VisionResult([{"box": list(BOX), "text": "Oakmere Athletic"}], 0.001, {"input_tokens": 1})
+
+
+@pytest.fixture
+def vision(monkeypatch):
+    FakeVision.calls = 0
+    monkeypatch.setattr(vision_mod, "GeminiVision", FakeVision)
+    torso = {"box": [100, 200, 700, 900]}
+    monkeypatch.setattr(logo, "placement_geometry",
+                        lambda image, placement: {"centre": [400, 350], "torso_box": list(torso["box"]),
+                                                  "occluders": []})
+    return torso
+
+
+def test_verify_counts_unmeasured_as_failed(env, vision, monkeypatch):
+    s = env.shot(size=(800, 1000), colour=INK, suffix=".png")
+    monkeypatch.setattr(logo, "outline_iou", lambda crop, alpha: (0.9, np.ones(crop.shape[:2], np.uint8)))
+    measured = logo.verify(s.path)
+    (d,) = measured["decorations"]
+    assert measured["result"] == "pass" and d["codes"] == [] and d["unmeasured"] == []
+    assert d["size_cm_est"] == 22.0 and d["ink_de"] < 1
+
+    vision["box"] = [100, 200, 100, 900]  # the torso panel was not found: no scale
+    verdict = logo.verify(s.path)
+    (d,) = verdict["decorations"]
+    assert "logo_size" in d["codes"] and d["unmeasured"] == ["size"] and verdict["result"] == "fail"
+    assert d["size_cm_est"] is None
+
+    vision["box"] = [100, 200, 700, 900]
+    monkeypatch.setattr(logo, "outline_iou", lambda crop, alpha: (0.9, np.zeros(crop.shape[:2], np.uint8)))
+    verdict = logo.verify(s.path)
+    (d,) = verdict["decorations"]
+    assert "logo_colour" in d["codes"] and d["unmeasured"] == ["ink"] and verdict["result"] == "fail"
+
+    monkeypatch.setattr(logo, "outline_iou", lambda crop, alpha: (0.9, np.ones(crop.shape[:2], np.uint8)))
+    real_design_for = logo.design_for
+    monkeypatch.setattr(logo, "design_for", lambda artwork: {**real_design_for(artwork), "colours": []})
+    verdict = logo.verify(s.path)  # a design with no ink colours cannot have its ink measured
+    (d,) = verdict["decorations"]
+    assert d["codes"] == ["logo_colour"] and d["unmeasured"] == ["ink"] and verdict["result"] == "fail"
+
+    # the gate reads the newest verdict: a fail
+    assert [e["result"] for e in env.events("logo_verify")] == ["pass", "fail", "fail", "fail"]
+    assert logo.gate(s.path, s.spec) == logo.NOT_PASSED
+
+
+def test_verify_needs_a_design_record_and_spends_nothing(env, vision, monkeypatch):
+    s = env.shot(artwork="brand/designs/nope.svg")
+    with pytest.raises(logo.LogoError, match="no design record for nope.svg"):
+        logo.verify(s.path)
+    assert FakeVision.calls == 0 and not env.events("vision") and not env.events("logo_verify")
+
+    # the CLI says so plainly, without a traceback (and never loads .env here)
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setattr(sys, "argv", ["pipeline.logo", "verify", str(s.path)])
+    with pytest.raises(SystemExit) as e:
+        logo.main()
+    assert str(e.value) == "error: no design record for nope.svg" and FakeVision.calls == 0

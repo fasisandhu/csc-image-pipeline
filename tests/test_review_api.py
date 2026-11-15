@@ -104,6 +104,11 @@ def env(monkeypatch, tmp_path):
     s = SimpleNamespace(rows=rows, record=record, brain=brain, anchors=tmp_path / "anchors",
                         rules=tmp_path / "prompt_rules.json", made=[], sids=[])
 
+    def verified(file: str, sid: str, result: dict | None) -> None:
+        """A check result with a logo verification leaves its logo_verify event, as logo.verify records it."""
+        if (result or {}).get("logo"):
+            record({"event": "logo_verify", "file": file, "shot_id": sid, **result["logo"]})
+
     def image(folder="finals", name=None, size=(40, 50), colour=(90, 90, 60), suffix=".jpg") -> str:
         path = ROOT / "out" / folder / f"{name or 'zz-test-' + uuid.uuid4().hex[:8]}{suffix}"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -129,6 +134,7 @@ def env(monkeypatch, tmp_path):
             db.complete_final(conn, jid, {"files": [file], "cost_usd": cost}, file)
             (step,) = db.steps_for(conn, jid)
             if review != "checking":
+                verified(file, sid, result)
                 db.set_step(conn, step["id"], "done", output=file, result=result or check(), cost_usd=0.01)
                 db.set_review(conn, jid, review, reason=reason)
         s.sids.append(sid)
@@ -137,6 +143,8 @@ def env(monkeypatch, tmp_path):
 
     def step(jid, kind, input, output=None, status="done", code=None, result=None, cost=0.0, error=None):
         with closing(db.connect()) as conn:
+            if status != "queued":
+                verified(input, db.get_job(conn, jid)["spec"]["shot"]["shot_id"], result)
             sid = db.add_step(conn, jid, kind, input, code)
             if status != "queued":
                 fields = {"output": output, "result": result, "cost_usd": cost}

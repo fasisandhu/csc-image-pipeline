@@ -30,6 +30,16 @@ ROOT = ledger.ROOT
 PNG_DIR = ROOT / "brand" / "designs" / "png"
 RASTER_WIDTH = 1200
 ASSUMED_CHEST_WIDTH_CM = 60.0  # flat chest width, used only until catalogue measurements are filled in
+LINEAGE_STEPS = 20  # how far made_from_composite follows source links
+
+# Why gate() refuses an image's logo (the studio shows its own words; the CLI prints these)
+NOT_LOGGED = "This image is not in out/log.jsonl, so its logo cannot be cleared."
+NOT_CHECKED = "The logo on this image has not been checked."
+NOT_PASSED = "The logo on this image did not pass its check."
+
+
+class LogoError(ValueError):
+    """The logo step cannot run on this input (e.g. artwork with no design record). Nothing was spent."""
 
 
 # --- artwork ------------------------------------------------------------------------------
@@ -102,18 +112,32 @@ def outline_iou(crop_rgb: np.ndarray, art_alpha: np.ndarray) -> tuple[float, np.
     return best
 
 
+def rendered_decorations(spec: dict) -> list[dict]:
+    """The shot's decorations the model renders itself (generate_and_verify): the ones whose logo is verified."""
+    decorations = (spec.get("shot") or {}).get("decoration") or []
+    return [d for d in decorations if d.get("render_mode") == "generate_and_verify"]
+
+
 def verify(image: Path) -> dict:
+    """Verify each rendered decoration: text read by vision (exact, unless the design has no text), outline IoU,
+    ink colour and size. A measurement that could not be made fails: no torso panel to scale from ("size",
+    logo_size), no ink pixels or no ink colours to compare with ("ink", logo_colour). Raises LogoError before any
+    vision call when a decoration's artwork has no design record. Records one `logo_verify` ledger event."""
     from .providers.vision import GeminiVision
     from .qa import load_rgb, rel, spec_path
 
     entry = ledger.find(image)
     spec = json.loads(spec_path(entry["shot_id"]).read_text(encoding="utf-8"))
+    decos = rendered_decorations(spec)
+    designs = [design_for(d["artwork"]) for d in decos]
+    for deco, design in zip(decos, designs):
+        if design is None:
+            raise LogoError(f"no design record for {Path(deco['artwork']).name}")
     cfg = load_json("brand/qa_checklist.json")["logo"]
     rgb = load_rgb(image)
     vision = GeminiVision()
     results = []
-    for deco in [d for d in spec["shot"].get("decoration", []) if d.get("render_mode") == "generate_and_verify"]:
-        design = design_for(deco["artwork"]) or {}
+    for deco, design in zip(decos, designs):
         res = ledger.logged_call(
             {"event": "vision", "purpose": "logo_locate_read", "provider": vision.name, "model": vision.model,
              "tier": "qa", "image": rel(image)},
@@ -138,29 +162,82 @@ def verify(image: Path) -> dict:
         if len(ink_px) and design.get("colours"):
             ink_lab = robust_median_lab(srgb_to_lab(ink_px), 10)
             ink_de = min(de2000(ink_lab, srgb_to_lab(np.array(hex_to_rgb(c), float))) for c in design["colours"])
-        # size: logo width against the torso panel, whose real width comes from the catalogue
+        # size: logo width against the torso panel, whose real width comes from the catalogue (an assumed chest
+        # width still measures; a torso panel the vision call did not find does not)
         geo = placement_geometry(image, deco["placement"])
         torso_px = abs(geo["torso_box"][2] - geo["torso_box"][0])
         chest_cm = _chest_cm(spec)
         est_cm = (hit["box"][2] - hit["box"][0]) / torso_px * (chest_cm or ASSUMED_CHEST_WIDTH_CM) if torso_px else None
-        size_ok = est_cm is None or deco["size_cm"] * cfg["size_low"] <= est_cm <= deco["size_cm"] * cfg["size_high"]
+        unmeasured = [part for part, missing in (("size", est_cm is None), ("ink", ink_de is None)) if missing]
         codes = []
-        if not size_ok:
+        if est_cm is None or not deco["size_cm"] * cfg["size_low"] <= est_cm <= deco["size_cm"] * cfg["size_high"]:
             codes.append("logo_size")
         if not text_ok:
             codes.append("logo_text")
         if iou < cfg["min_iou"]:
             codes.append("logo_shape")
-        if ink_de is not None and ink_de > cfg["max_ink_de"]:
+        if ink_de is None or ink_de > cfg["max_ink_de"]:
             codes.append("logo_colour")
         results.append({"placement": deco["placement"], "found": True, "box": [x0, y0, x1, y1],
                         "text_read": hit.get("text", ""), "text_expected": expected, "text_ok": text_ok,
                         "iou": round(iou, 3), "ink_de": None if ink_de is None else round(ink_de, 2),
                         "size_cm_est": None if est_cm is None else round(est_cm, 1), "size_cm_spec": deco["size_cm"],
-                        "chest_cm_assumed": chest_cm is None, "codes": codes})
+                        "chest_cm_assumed": chest_cm is None, "unmeasured": unmeasured, "codes": codes})
     verdict = {"result": "pass" if results and not any(r["codes"] for r in results) else "fail", "decorations": results}
     ledger.record({"event": "logo_verify", "file": rel(image), "shot_id": entry["shot_id"], **verdict})
     return verdict
+
+
+# --- the logo gate (one rule for the studio and the CLI) ----------------------------------------------------------
+
+def made_from_composite(entry: dict | None) -> bool:
+    """Whether a render's pixels are the real artwork placed by `composite`: the composite itself, or a finish step
+    (colour correction, background clean-up) made from one. An AI redraw (a repair) is not, nor anything without a
+    source. Follows `source` links back through finish entries only, at most LINEAGE_STEPS."""
+    for _ in range(LINEAGE_STEPS):
+        if entry is None:
+            return False
+        if entry.get("op") == "composite":
+            return True
+        if entry.get("phase") != "finish" or not entry.get("source"):
+            return False
+        entry = ledger.find(entry["source"])
+    return False
+
+
+def _newest_check(image: str | Path) -> dict | None:
+    """The image's newest logo check: its newest `logo_verify`, or the `logo_verify` its newest `qa` ran (the one just
+    before it). None when the newest `qa` ran none, e.g. it stopped before the logo."""
+    name = Path(image).name
+    found = [e for e in ledger.entries() if e.get("event") in ("qa", "logo_verify")
+             and Path(e.get("file", "")).name == name]
+    if found and found[-1]["event"] == "logo_verify":
+        return found[-1]
+    if len(found) >= 2 and found[-2]["event"] == "logo_verify":
+        return found[-2]
+    return None
+
+
+def gate(image: str | Path, spec: dict) -> str | None:
+    """None when the image's logo may be approved or exported, else the reason (NOT_LOGGED, NOT_CHECKED, NOT_PASSED).
+    CLAUDE.md: every logo either passes verification or is composited from the real vector file. A shot with no
+    design the model renders has nothing to clear; a composite of the real artwork clears; anything else needs its
+    newest check to have found every rendered design with no reason code. Wrap several calls in ledger.snapshot()."""
+    rendered = rendered_decorations(spec)
+    if not rendered:
+        return None
+    entry = ledger.find(image)
+    if entry is None:
+        return NOT_LOGGED
+    if made_from_composite(entry):
+        return None
+    check = _newest_check(image)
+    if check is None:
+        return NOT_CHECKED
+    decos = check.get("decorations") or []
+    if len(decos) == len(rendered) and all(d.get("found") and not d.get("codes") for d in decos):
+        return None
+    return NOT_PASSED
 
 
 # --- composite ----------------------------------------------------------------------------
@@ -308,6 +385,13 @@ def as_shot_spec(shot_id: str) -> dict:
 
 
 def main() -> int:
+    try:
+        return _run()
+    except LogoError as e:  # nothing was spent: a plain CLI error, no traceback
+        raise SystemExit(f"error: {e}") from None
+
+
+def _run() -> int:
     from dotenv import load_dotenv
 
     from .finish import _derived, _spec_for

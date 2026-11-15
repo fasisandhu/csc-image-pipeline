@@ -165,15 +165,22 @@ def _entities(subset: str) -> dict[str, str]:
 
 
 def _expand(text: str, entities: dict[str, str], cap: int) -> str:
-    """Replace each &name; with its literal, escaped for XML. The literals hold no &, so nothing nests; the expanded
-    size is counted before anything is built."""
+    """Replace each &name; of a declared entity with its literal, escaped for XML, in one pass that counts the output
+    and stops past `cap`. Expanded text is never scanned again: a bare & next to a value ("&&a;;" with a = "b")
+    leaves "&b;" for the parser, which refuses it as undeclared, instead of expanding it uncounted."""
     values = {name: escape(literal, {'"': "&quot;", "'": "&apos;"}) for name, literal in entities.items()}
-    size = len(text) + sum(text.count(f"&{name};") * (len(value) - len(name) - 2) for name, value in values.items())
-    if size > cap:
-        raise ArtworkError(BAD_SVG)
-    for name, value in values.items():
-        text = text.replace(f"&{name};", value)
-    return text
+    reference = re.compile("&(" + "|".join(re.escape(name) for name in values) + ");")
+    size = len(text)
+
+    def value_of(m: re.Match) -> str:
+        nonlocal size
+        value = values[m.group(1)]
+        size += len(value) - len(m.group(0))
+        if size > cap:
+            raise ArtworkError(BAD_SVG)
+        return value
+
+    return reference.sub(value_of, text)
 
 
 def _without_doctype(text: str) -> str:

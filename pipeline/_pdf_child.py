@@ -52,9 +52,11 @@ def main(data: bytes, limits: str, out) -> None:
 
 
 def _out_of_memory(e: BaseException) -> bool:
-    """MuPDF reports a failed allocation as an ordinary error with "malloc"/"out of memory" in its message."""
+    """MuPDF reports a failed allocation as an ordinary error with "malloc"/"out of memory" in its message, and its
+    own size refusal as "Overly large image": both are the pixel limit, not a damaged file."""
     words = str(e).lower()
-    return isinstance(e, MemoryError) or any(w in words for w in ("malloc", "calloc", "realloc", "out of memory"))
+    return isinstance(e, MemoryError) or any(
+        w in words for w in ("malloc", "calloc", "realloc", "out of memory", "overly large image"))
 
 
 def _read_pdf(data: bytes):
@@ -84,15 +86,21 @@ def _xref_int(doc, xref: int, key: str) -> int:
         raise ArtworkError(BAD_PDF) from None
 
 
+def _image_pixels(doc, xref: int, width: int, height: int) -> int:
+    """What decoding this image object costs: its /Width x /Height, or its JPX codestream's size when larger."""
+    return max(max(width, 0) * max(height, 0), _jpx_pixels(doc, xref))
+
+
 def _mask_pixels(doc, xref: int) -> int:
-    """Pixels in the image's soft mask and explicit mask, read from their /Width and /Height without decoding."""
+    """Pixels in the image's soft mask and explicit mask, without decoding: /Width x /Height, or a JPX mask's own
+    codestream size."""
     total = 0
     for key in ("SMask", "Mask"):
         kind, value = doc.xref_get_key(xref, key)
         if kind != "xref":  # absent, or a colour-key array: nothing to decode
             continue
         mask = int(value.split()[0])
-        total += max(_xref_int(doc, mask, "Width"), 0) * max(_xref_int(doc, mask, "Height"), 0)
+        total += _image_pixels(doc, mask, _xref_int(doc, mask, "Width"), _xref_int(doc, mask, "Height"))
     return total
 
 
@@ -122,11 +130,28 @@ def _siz_pixels(data: bytes) -> int | None:
     return width * height if width > 0 and height > 0 else None
 
 
+_FILTER_TOKEN = re.compile(r"/(\w+)|(\d+)\s+\d+\s+R")
+
+
+def _filters(doc, value: str, depth: int = 0) -> list[str]:
+    """The filter names in a /Filter value, following indirect references ("9 0 R", "[9 0 R]") a few levels deep;
+    BAD_PDF past that."""
+    if depth > 3:
+        raise ArtworkError(BAD_PDF)
+    names: list[str] = []
+    for m in _FILTER_TOKEN.finditer(value):
+        if m.group(1):
+            names.append(m.group(1))
+        else:
+            names += _filters(doc, doc.xref_object(int(m.group(2)), compressed=True), depth + 1)
+    return names
+
+
 def _jpx_pixels(doc, xref: int) -> int:
     """For a /JPXDecode image, the pixels its codestream declares: MuPDF decodes at that size, whatever /Width and
     /Height say. 0 for any other image; BAD_PDF for a JPX whose size can't be read."""
     kind, value = doc.xref_get_key(xref, "Filter")
-    filters = re.findall(r"/(\w+)", value) if kind in ("name", "array") else []
+    filters = _filters(doc, value) if kind in ("name", "array", "xref") else []
     if "JPXDecode" not in filters:
         return 0
     raw = doc.xref_stream_raw(xref)
@@ -160,7 +185,7 @@ def _count_pixels(doc, page, images: list) -> int:
             raise ArtworkError(TOO_MANY_PIXELS)
 
     for img in images:
-        add(max(max(img[2], 0) * max(img[3], 0), _jpx_pixels(doc, img[0])) + _mask_pixels(doc, img[0]))
+        add(_image_pixels(doc, img[0], img[2], img[3]) + _mask_pixels(doc, img[0]))
     listed = {(img[2], img[3]) for img in images}
     for info in page.get_image_info():  # each placement; one whose size matches no listed image is inline
         if (info["width"], info["height"]) not in listed:

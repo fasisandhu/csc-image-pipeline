@@ -307,6 +307,18 @@ def test_entity_expansion_is_capped():
     assert clean_svg(small)[0].count(b"x" * 256) == 10
 
 
+def test_entity_expansion_runs_once_so_a_bare_amp_cannot_chain():
+    """&&a;; becomes &b; once a is expanded. Replacing entity by entity expanded that &b; too, uncounted: 1 MB grew to
+    307 M characters. Expanded text is never scanned again, so &b; reaches the parser undeclared: BAD_SVG."""
+    subset = "<!ENTITY a \"b\"><!ENTITY b '" + '"' * 256 + "'>"
+    chained = (f"<!DOCTYPE svg [{subset}]>" + HEAD + "<desc>" + "&&a;;" * 20_000 + "</desc></svg>").encode()
+    started = time.perf_counter()
+    refused(BAD_SVG, clean_svg, chained)
+    assert time.perf_counter() - started < 10, "the chained expansion was built before it was refused"
+    subset = "".join(f'<!ENTITY {name} "{value}">' for name, value in ADOBE_ENTITIES.items())
+    assert b"#123456" in clean_svg(illustrator_svg(subset))[0]  # the real header still reads
+
+
 def test_svg_live_text_warns():
     _, warnings = clean_svg((HEAD + '<text x="0" y="50">ACME</text></svg>').encode())
     assert LIVE_TEXT in warnings
@@ -520,10 +532,23 @@ def test_pdf_preview_zoom_is_bounded():
 def test_pdf_child_failures_are_plain_errors(monkeypatch):
     monkeypatch.setattr(artwork, "_PDF_CHILD", "import os; os._exit(3)")
     refused(BAD_PDF, read_pdf, vector_pdf())
-    monkeypatch.setattr(artwork, "_PDF_CHILD", "import sys; sys.stdout.write('{\"error\": \"<b>not ours</b>\"}\\n')")
+    # on the reply channel itself (the prelude sends sys.stdout to stderr), so the error whitelist is what decides
+    monkeypatch.setattr(artwork, "_PDF_CHILD", "out.write(b'{\"error\": \"<b>not ours</b>\"}\\n')\nout.flush()\n")
     refused(BAD_PDF, read_pdf, vector_pdf())  # only our own messages reach the page
-    monkeypatch.setattr(artwork, "_PDF_CHILD", "print('garbage')")
+    monkeypatch.setattr(artwork, "_PDF_CHILD", "out.write(b'garbage')\nout.flush()\n")
     refused(BAD_PDF, read_pdf, vector_pdf())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the job object is Windows-only; elsewhere the cap is best-effort")
+def test_child_without_its_memory_cap_never_runs(monkeypatch, tmp_path):
+    """If the job object can't be applied, the child exits before reading anything: the plain crash error."""
+    broken = artwork._CHILD_PRELUDE.replace("_k32.AssignProcessToJobObject(_job, _k32.GetCurrentProcess())", "False")
+    assert broken != artwork._CHILD_PRELUDE
+    monkeypatch.setattr(artwork, "_CHILD_PRELUDE", broken)
+    refused(BAD_PDF, read_pdf, vector_pdf())
+    svg = tmp_path / "dot.svg"
+    svg.write_text(f'<svg xmlns="{SVG_NS}" width="10" height="10"><circle cx="5" cy="5" r="3"/></svg>', encoding="utf-8")
+    refused(BAD_SVG, rasterize_svg, svg)
 
 
 def picture_with_mask(img_size: tuple[int, int], mask_size: tuple[int, int], mask: bytes) -> bytes:
@@ -628,6 +653,42 @@ def test_jpx_without_a_readable_size_is_refused():
     refused(BAD_PDF, read_pdf, jpx_pdf(b"\x00\x00\x00\x0cjP  \r\n\x87\nnot a codestream", (10, 10)))
 
 
+@pytest.mark.parametrize("form", ["{0} 0 R", "[{0} 0 R]"], ids=["indirect", "array-of-indirect"])
+def test_jpx_behind_an_indirect_filter_is_still_sized(monkeypatch, form):
+    data = jpx_pdf(jpx((1000, 1000), True), (10, 10))
+    doc = pymupdf.open(stream=data)
+    xref = doc[0].get_images(full=True)[0][0]
+    name = doc.get_new_xref()
+    doc.update_object(name, "/JPXDecode")
+    doc.xref_set_key(xref, "Filter", form.format(name))
+    from pipeline import _pdf_child
+    assert _pdf_child._jpx_pixels(doc, xref) == 1_000_000  # sized from the codestream, before MuPDF decodes it
+    monkeypatch.setattr(artwork, "MAX_PIXELS", 10_000)
+    refused(TOO_MANY_PIXELS, read_pdf, doc.tobytes(garbage=0))
+
+
+def test_jpx_soft_mask_is_sized_from_its_codestream(monkeypatch):
+    """A 10x10 picture whose soft mask says 10x10 but is a 1000x1000 JPX codestream."""
+    buf = io.BytesIO()
+    Image.new("L", (1000, 1000), 200).save(buf, "JPEG2000")
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=200)
+    page.insert_image(pymupdf.Rect(20, 20, 180, 180), stream=encoded(Image.new("RGBA", (10, 10), (90, 31, 43, 200))))
+    smask = page.get_images(full=True)[0][1]
+    doc.update_stream(smask, buf.getvalue(), compress=False)
+    for key, value in (("Filter", "/JPXDecode"), ("DecodeParms", "null"), ("Width", "10"), ("Height", "10")):
+        doc.xref_set_key(smask, key, value)
+    monkeypatch.setattr(artwork, "MAX_PIXELS", 10_000)
+    refused(TOO_MANY_PIXELS, read_pdf, doc.tobytes(garbage=0))
+
+
+def test_mupdf_overly_large_image_is_too_many_pixels():
+    """MuPDF's own size refusal (a 25000^2 RGB inline picture raises it) is the pixel limit, not a damaged file."""
+    from pipeline import _pdf_child
+    assert _pdf_child._out_of_memory(RuntimeError("code=5: Overly large image"))
+    assert not _pdf_child._out_of_memory(RuntimeError("code=2: syntax error in content stream"))
+
+
 def huge_inline_picture() -> bytes:
     """A 2 KB PDF: a 25000 x 25000 (625 MP) grey inline picture, flate inside a flate content stream."""
     doc = pymupdf.open()
@@ -688,10 +749,35 @@ def test_inline_picture_alone_is_raster_artwork():
 
 
 def test_child_reply_is_capped(monkeypatch):
-    monkeypatch.setattr(artwork, "MAX_REPLY_BYTES", 8192)
+    monkeypatch.setattr(artwork, "REPLY_SLACK_BYTES", 8192 - 4 * artwork.MAX_PIXELS)  # a reply cap of 8 KB
     refused(TOO_MANY_PIXELS, read_pdf, vector_pdf())  # the child sees its preview won't fit and says so
     monkeypatch.setattr(artwork, "_PDF_CHILD", "out.write(b'x' * 100_000)\nout.flush()\n")
     refused(TOO_MANY_PIXELS, read_pdf, vector_pdf())  # the parent stops reading past the cap
+
+
+def sized_reply_child(total: int) -> str:
+    """Child code whose reply (a header, then one 10x10 PNG header padded with zeros) is exactly `total` bytes."""
+    png = PNG_MAGIC + b"\x00\x00\x00\rIHDR" + (10).to_bytes(4, "big") * 2 + b"\x08\x02\x00\x00\x00"
+    size = total
+    for _ in range(3):  # the header's length depends on the digits of the size it states
+        head = b'{"pages": 1, "vector": false, "warnings": [], "sizes": [-1, -1, %d]}\n' % size
+        size = total - len(head)
+    return (f"import base64\nhead = base64.b64decode('{base64.b64encode(head).decode()}')\n"
+            f"png = base64.b64decode('{base64.b64encode(png).decode()}')\n"
+            f"out.write(head + png + bytes({size - len(png)}))\nout.flush()\n")
+
+
+def test_reply_cap_follows_the_pixel_limit(monkeypatch):
+    """An honest photo scan's PNG can pass 64 MB (a 33.7 MP photo made 73.6 MB), so the cap is sized from MAX_PIXELS:
+    four bytes a pixel plus 16 MiB for the preview and the header."""
+    assert artwork._reply_cap() == 4 * artwork.MAX_PIXELS + 16 * 1024 * 1024
+    monkeypatch.setattr(artwork, "MAX_PIXELS", 1000)
+    cap = artwork._reply_cap()
+    assert cap == 4000 + 16 * 1024 * 1024
+    monkeypatch.setattr(artwork, "_PDF_CHILD", sized_reply_child(cap))
+    assert len(read_pdf(vector_pdf()).page_png) > 16 * 1024 * 1024  # just under the cap: read
+    monkeypatch.setattr(artwork, "_PDF_CHILD", sized_reply_child(cap + 1))
+    refused(TOO_MANY_PIXELS, read_pdf, vector_pdf())  # one byte over: refused
 
 
 def test_reply_png_sizes_are_checked(monkeypatch):

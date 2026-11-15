@@ -45,7 +45,13 @@ RENDER_BOX = (RASTER_WIDTH, 4 * RASTER_WIDTH)  # resvg fits the art inside 1200 
 RENDER_TIMEOUT_S = 60
 PDF_TIMEOUT_S = 30
 CHILD_MEMORY_MB = 1024  # each child's committed-memory cap: ordinary work peaks far below (see the task report)
-MAX_REPLY_BYTES = 64 * 1024 * 1024  # what a child may send back
+REPLY_SLACK_BYTES = 16 * 1024 * 1024  # room in a child's reply for the preview PNG and the header
+
+
+def _reply_cap() -> int:
+    """What a child may send back: a raster at MAX_PIXELS, at most 4 bytes a pixel as PNG, plus REPLY_SLACK_BYTES.
+    Sized from the pixel limit, so an honest photo scan's PNG (a 33.7 MP photo makes 73.6 MB) still fits."""
+    return 4 * MAX_PIXELS + REPLY_SLACK_BYTES
 
 
 def _memory_guard(fn):
@@ -137,13 +143,14 @@ def sniff(data: bytes, filename: str) -> str:
 _CHILD_ENV_KEYS = ("SYSTEMROOT", "WINDIR", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME", "XDG_DATA_HOME",
                    "XDG_DATA_DIRS", "PATH", "TEMP", "TMP")
 _REPO = str(Path(__file__).resolve().parent.parent)
-# Every child starts with this. It caps the process's committed memory (a job object on Windows 8+, where jobs nest;
-# RLIMIT_AS elsewhere), never failing the child if the platform refuses. Then the real stdout carries only our
-# reply, and anything a library prints goes to stderr.
+# Every child starts with this. It caps the process's committed memory: on Windows a job object (jobs nest on Windows
+# 8+), and a child that can't be capped exits at once with code 70, which the parent reports like a crash (BAD_SVG or
+# BAD_PDF), so no child ever reads a file uncapped; elsewhere RLIMIT_AS, best-effort. Then the real stdout carries
+# only our reply, and anything a library prints goes to stderr.
 _CHILD_PRELUDE = '''\
 import os, sys
-try:
-    if sys.platform == "win32":
+if sys.platform == "win32":
+    try:
         import ctypes
         from ctypes import wintypes
         class _Basic(ctypes.Structure):
@@ -165,14 +172,20 @@ try:
         _job, _limits = _k32.CreateJobObjectW(None, None), _Extended()
         _limits.BasicLimitInformation.LimitFlags = 0x100  # JOB_OBJECT_LIMIT_PROCESS_MEMORY
         _limits.ProcessMemoryLimit = __CAP__
-        if not (_job and _k32.SetInformationJobObject(_job, 9, ctypes.byref(_limits), ctypes.sizeof(_limits))
-                and _k32.AssignProcessToJobObject(_job, _k32.GetCurrentProcess())):
-            sys.stderr.write("memory cap not applied\\n")
-    else:
+        _capped = bool(_job and _k32.SetInformationJobObject(_job, 9, ctypes.byref(_limits), ctypes.sizeof(_limits))
+                       and _k32.AssignProcessToJobObject(_job, _k32.GetCurrentProcess()))
+    except Exception:
+        _capped = False
+    if not _capped:
+        sys.stderr.write("memory cap not applied; refusing to run\\n")
+        sys.stderr.flush()
+        os._exit(70)
+else:
+    try:
         import resource
         resource.setrlimit(resource.RLIMIT_AS, (__CAP__, __CAP__))
-except Exception:
-    sys.stderr.write("memory cap not applied\\n")
+    except Exception:
+        sys.stderr.write("memory cap not applied\\n")
 out = os.fdopen(os.dup(1), "wb")
 os.dup2(2, 1)
 sys.stdout = sys.stderr
@@ -195,9 +208,9 @@ _ERR_TAIL = 8192  # how much of a child's stderr is kept: enough to tell an allo
 @dataclass
 class _ChildRun:
     returncode: int
-    out: bytearray  # the reply, at most MAX_REPLY_BYTES
+    out: bytearray  # the reply, at most _reply_cap() bytes
     err: bytes  # the end of stderr
-    overflow: bool  # the child tried to send more than MAX_REPLY_BYTES and was stopped
+    overflow: bool  # the child tried to send more than _reply_cap() bytes and was stopped
 
     def out_of_memory(self) -> bool:
         """Python (MemoryError) and Rust ("memory allocation of N bytes failed") both say so on stderr."""
@@ -207,18 +220,18 @@ class _ChildRun:
 def _run_child(code: str, args: list[str], data: bytes, timeout: float) -> _ChildRun:
     """Run `code` (after the prelude) in a child Python: -I keeps PYTHON* variables and the current folder out of it.
 
-    Its stdout is read up to MAX_REPLY_BYTES (past that the child is killed), the end of its stderr is kept, and the
-    whole run is bounded by `timeout` (TimeoutExpired after the child is killed). If the studio itself dies mid-call,
-    the child is orphaned until its own work or its memory cap ends it; that is accepted."""
+    Its stdout is read up to _reply_cap() bytes (past that the child is killed), the end of its stderr is kept, and
+    the whole run is bounded by `timeout` (TimeoutExpired after the child is killed). If the studio itself dies
+    mid-call, the child is orphaned until its own work or its memory cap ends it; that is accepted."""
     env = {k: os.environ[k] for k in _CHILD_ENV_KEYS if k in os.environ}
     prelude = _CHILD_PRELUDE.replace("__CAP__", str(CHILD_MEMORY_MB * 1024 * 1024))
-    out, err, overflow = bytearray(), bytearray(), threading.Event()
+    out, err, overflow, cap = bytearray(), bytearray(), threading.Event(), _reply_cap()
     with subprocess.Popen([sys.executable, "-I", "-c", prelude + code, *args], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as proc:
 
         def read_out() -> None:
             while chunk := proc.stdout.read1(_PIPE_CHUNK):
-                if len(out) + len(chunk) > MAX_REPLY_BYTES:
+                if len(out) + len(chunk) > cap:
                     overflow.set()
                     proc.kill()
                     return
@@ -507,8 +520,8 @@ def read_pdf(data: bytes) -> PdfArt:
     MuPDF runs in a child process (pipeline/_pdf_child.py) with PDF_TIMEOUT_S, CHILD_MEMORY_MB and no keys in its
     environment: a tiny hostile PDF can keep it busy for minutes or ask it for gigabytes, and inside the studio it
     would hold the whole server. Past the timeout the answer is PDF_SLOW; out of memory, or a reply over
-    MAX_REPLY_BYTES, is TOO_MANY_PIXELS; a crash, or anything but our own reply, is BAD_PDF."""
-    limits = json.dumps({"max_pixels": MAX_PIXELS, "max_reply": MAX_REPLY_BYTES})
+    _reply_cap(), is TOO_MANY_PIXELS; a crash, or anything but our own reply, is BAD_PDF."""
+    limits = json.dumps({"max_pixels": MAX_PIXELS, "max_reply": _reply_cap()})
     try:
         run = _run_child(_PDF_CHILD, [_REPO, limits], data, PDF_TIMEOUT_S)
     except subprocess.TimeoutExpired:

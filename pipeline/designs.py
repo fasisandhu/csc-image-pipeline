@@ -2,9 +2,27 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
+CLIENTS_DIR = ROOT / "clients"  # client artwork and its registry: git-ignored, never committed
+CLIENT_ID_PREFIX = "client-"
+
+
+def is_client(artwork: str) -> bool:
+    """Whether the artwork is a client's: a path under clients/ (relative, however spelled, or absolute), or a design id
+    (or file name) starting with "client-". A client's files, words and prompts stay in git-ignored places."""
+    if not artwork:
+        return False
+    posix = PurePosixPath(artwork.replace("\\", "/"))
+    if posix.name.startswith(CLIENT_ID_PREFIX):
+        return True
+    if Path(artwork).is_absolute():
+        try:
+            return Path(artwork).resolve().is_relative_to(CLIENTS_DIR.resolve())
+        except (OSError, ValueError):
+            return False
+    return bool(posix.parts) and posix.parts[0] == "clients"
 
 
 def design_for(artwork: str) -> dict | None:

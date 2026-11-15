@@ -222,7 +222,8 @@ def gate(image: str | Path, spec: dict) -> str | None:
     """None when the image's logo may be approved or exported, else the reason (NOT_LOGGED, NOT_CHECKED, NOT_PASSED).
     CLAUDE.md: every logo either passes verification or is composited from the real vector file. A shot with no
     design the model renders has nothing to clear; a composite of the real artwork clears; anything else needs its
-    newest check to have found every rendered design with no reason code. Wrap several calls in ledger.snapshot()."""
+    newest check to have found every rendered design with no reason code and with its size and ink measured (a check
+    from before verify failed an unmeasured part can show no code). Wrap several calls in ledger.snapshot()."""
     rendered = rendered_decorations(spec)
     if not rendered:
         return None
@@ -235,9 +236,15 @@ def gate(image: str | Path, spec: dict) -> str | None:
     if check is None:
         return NOT_CHECKED
     decos = check.get("decorations") or []
-    if len(decos) == len(rendered) and all(d.get("found") and not d.get("codes") for d in decos):
+    if len(decos) == len(rendered) and all(_passed(d) for d in decos):
         return None
     return NOT_PASSED
+
+
+def _passed(deco: dict) -> bool:
+    """One decoration's result passed: found, no reason code, and its size and ink difference both measured."""
+    return bool(deco.get("found")) and not deco.get("codes") and all(
+        deco.get(k) is not None for k in ("size_cm_est", "ink_de"))
 
 
 # --- composite ----------------------------------------------------------------------------

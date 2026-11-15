@@ -4,6 +4,9 @@ Facts come only from catalogue/ and brand/. Values that are missing or start wit
 are left out of the prompt and reported as warnings, never invented.
 
     python -m pipeline.compile specs/<shot>.json [...]   # writes prompts/<shot_id>.json and .md
+
+A shot with a client's logo is kept out of the tracked folders (the repo is public): its prompts go to out/prompts/,
+and its spec belongs in out/specs/, never specs/.
 """
 from __future__ import annotations
 
@@ -15,9 +18,13 @@ import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .designs import design_for, ref_png
+from .designs import design_for, is_client, ref_png
 
 ROOT = Path(__file__).resolve().parent.parent
+SPECS_DIR = ROOT / "specs"                      # hand-written specs (tracked): never a client's
+PROMPTS_DIR = ROOT / "prompts"                  # compiled prompts (tracked)
+CLIENT_PROMPTS_DIR = ROOT / "out" / "prompts"   # a client shot's compiled prompts (git-ignored)
+CLIENT_SPEC_REFUSED = "A spec with a client logo belongs in out/specs/ (git-ignored), never specs/."
 WORD_RANGE = (120, 220)
 # Rejection notes become rules here (finish.record_verdict); a person switches each on. Only status "active" rules
 # whose applies_to matches the shot ("all", "packshot" or "on_model", or the catalogue id) reach a prompt.
@@ -49,6 +56,7 @@ class Compiled:
     qa: list[str]
     warnings: list[str] = field(default_factory=list)
     word_count: int = 0
+    client: bool = False  # a decoration's artwork is a client's (designs.is_client): written only to out/prompts/
 
 
 def is_missing(value) -> bool:
@@ -292,16 +300,27 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
         qa=qa,
         warnings=warn,
         word_count=words,
+        client=has_client_artwork(spec),
     )
 
 
+def has_client_artwork(spec: dict) -> bool:
+    """Whether any decoration's artwork is a client's (designs.is_client)."""
+    return any(is_client(d.get("artwork") or "") for d in (spec.get("shot") or {}).get("decoration") or [])
+
+
 def compile_file(path: str | Path, layout_refs: list[str] = ()) -> Compiled:
-    return compile_spec(json.loads(Path(path).read_text(encoding="utf-8")), layout_refs)
+    """Compile a spec file. A client's spec inside the tracked specs/ folder is refused (CompileError)."""
+    spec = json.loads(Path(path).read_text(encoding="utf-8"))
+    if has_client_artwork(spec) and Path(path).resolve().is_relative_to(SPECS_DIR.resolve()):
+        raise CompileError(CLIENT_SPEC_REFUSED)
+    return compile_spec(spec, layout_refs)
 
 
 def write(c: Compiled) -> Path:
-    out = ROOT / "prompts"
-    out.mkdir(exist_ok=True)
+    """Write <shot_id>.json and .md to prompts/, or to the git-ignored out/prompts/ for a client shot."""
+    out = CLIENT_PROMPTS_DIR if c.client else PROMPTS_DIR
+    out.mkdir(parents=True, exist_ok=True)
     (out / f"{c.shot_id}.json").write_text(json.dumps(asdict(c), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     flux = json.dumps(json.loads(c.prompts["flux_json"]), indent=2, ensure_ascii=False)
     md = [

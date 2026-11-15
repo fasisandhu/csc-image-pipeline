@@ -90,9 +90,13 @@ def env(monkeypatch, tmp_path):
         shutil.rmtree(ROOT / "out" / "export" / sid, ignore_errors=True)
 
 
-def verify_event(file: str, sid: str, codes=(), found=True, placements=("centre chest",)) -> dict:
-    """A logo_verify ledger event as logo.verify records it, one decoration per placement."""
-    decos = [{"placement": p, "found": found, "codes": list(codes)} for p in placements]
+MEASURED = {"size_cm_est": 21.6, "ink_de": 1.8}  # what a found decoration's check measured
+
+
+def verify_event(file: str, sid: str, codes=(), found=True, placements=("centre chest",), measured=MEASURED) -> dict:
+    """A logo_verify ledger event as logo.verify records it, one decoration per placement. A found decoration carries
+    its measurements (`measured`); one not found has none."""
+    decos = [{"placement": p, "found": found, "codes": list(codes), **(measured if found else {})} for p in placements]
     return {"event": "logo_verify", "file": file, "shot_id": sid,
             "result": "fail" if codes or not found else "pass", "decorations": decos}
 
@@ -149,6 +153,26 @@ def test_gate_reads_events_of_this_file_only(env):
     assert logo.gate(ROOT / moved, s.spec) is None
 
 
+@pytest.mark.parametrize("measured", [
+    {"size_cm_est": None, "ink_de": 1.8},  # no torso panel to scale from
+    {"size_cm_est": 21.6, "ink_de": None},  # no ink pixels, or no ink colours to compare with
+    {"size_cm_est": None, "ink_de": None},
+    {},                                     # a check from before verify recorded its measurements
+    {"ink_de": 1.8},
+])
+def test_gate_refuses_a_pass_that_measured_nothing(env, measured):
+    """A found decoration with no reason code still fails the gate when its size or ink was never measured: an old
+    check that passed without measuring anything does not clear a logo. A newer, measured pass does."""
+    s = env.shot()
+    env.record(verify_event(s.file, s.sid, measured=measured))
+    assert env.events("logo_verify")[-1]["result"] == "pass"
+    with ledger.snapshot():
+        assert logo.gate(s.path, s.spec) == logo.NOT_PASSED
+    env.record(verify_event(s.file, s.sid))
+    with ledger.snapshot():
+        assert logo.gate(s.path, s.spec) is None
+
+
 def test_gate_follows_composite_lineage(env):
     s = env.shot()
     env.record(verify_event(s.file, s.sid, codes=["logo_text"]))
@@ -156,7 +180,7 @@ def test_gate_follows_composite_lineage(env):
 
     # a studio composite is its own root; its colour correction is made from it
     comp = env.derived(s, "logo-oakmere-athletic-s1", phase="finish", op="composite", source=s.file, root=SELF)
-    cc =env.derived(comp, "cc", phase="finish", op="colour_correct", source=comp.file, root=comp.file)
+    cc = env.derived(comp, "cc", phase="finish", op="colour_correct", source=comp.file, root=comp.file)
     for img in (comp, cc):
         assert logo.made_from_composite(ledger.find(img.path)) is True
         assert logo.gate(img.path, s.spec) is None
@@ -218,7 +242,7 @@ def test_cli_approves_and_exports_a_cleared_logo(env):
     finish.record_verdict(s.path, "approved", "")
     assert env.events("approved")[-1]["file"] == s.file
     out = finish.export(s.path)
-    assert out == ROOT / "out" / "export" / s.sid
+    assert out == ROOT / "out" / "export" / s.sid / s.path.stem
     assert sorted(p.name for p in out.iterdir()) == [f"{s.sid}-400.webp", f"{s.sid}-800.webp", f"{s.sid}.json"]
     assert env.events("exported")[-1]["file"] == s.file
 

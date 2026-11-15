@@ -869,7 +869,7 @@ def test_export_requires_approval_and_returns_files(env, client):
     r = client.post(f"/api/library/{j.id}/export", json={"pdf": False})
     assert r.status_code == 200, r.text
     body = r.json()
-    base = f"out/export/{j.sid}/{j.sid}"
+    base = f"out/export/{j.sid}/{Path(j.file).stem}/{j.sid}"
     assert body["files"] == [{"path": f"{base}-800.webp", "width": 800}, {"path": f"{base}-400.webp", "width": 400}]
     assert body["pdf"] is None and body["caption"] == CAPTIONS["concept_render"]
     assert body["alt"] == finish.alt_text(j.spec)
@@ -892,7 +892,7 @@ def test_export_record_keeps_the_latest_pdf(env, client):
     """Minor 2: the files are the latest export's; the PDF is the latest export's that made one, while it is served."""
     j = env.final(PLAIN, size=(820, 1025))
     post(client, j.id, "approve")
-    base = f"out/export/{j.sid}/{j.sid}"
+    base = f"out/export/{j.sid}/{Path(j.file).stem}/{j.sid}"
     assert client.post(f"/api/library/{j.id}/export", json={"pdf": True}).json()["pdf"] == f"{base}-approval.pdf"
     body = client.post(f"/api/library/{j.id}/export", json={"pdf": False}).json()  # a web-only export after it
     assert body["pdf"] == f"{base}-approval.pdf" and [f["width"] for f in body["files"]] == [800, 400]
@@ -908,9 +908,11 @@ LOGO_REFUSED = {"error": "The logo on this image did not pass its check. Ask for
 
 
 def logo_result(codes=(), found=True):
-    """A check whose logo verification found the centre-chest design with these codes (none: it passed)."""
+    """A check whose logo verification found the centre-chest design with these codes (none: it passed). A found
+    design carries its measured size and ink difference, as logo.verify records them."""
+    measured = {"size_cm_est": 21.6, "ink_de": 1.8} if found else {}
     logo = {"result": "fail" if codes or not found else "pass",
-            "decorations": [{"placement": "centre chest", "found": found, "codes": list(codes)}]}
+            "decorations": [{"placement": "centre chest", "found": found, "codes": list(codes), **measured}]}
     return {**check(list(codes), "flag" if codes else "approve"), "logo": logo}
 
 
@@ -1000,6 +1002,34 @@ def test_logo_gate_leaves_undecorated_shots_alone(env, client):
     assert post(client, j.id, "approve", {"note": "garment checked by eye"}).status_code == 200
     r = client.post(f"/api/library/{j.id}/export", json={"pdf": False})
     assert r.status_code == 200 and len(r.json()["files"]) == 2
+
+
+def test_pipeline_logo_refusal_is_the_studios_409(env, client, monkeypatch):
+    """When finish's own logo gate refuses (the ledger changed between the studio's check and the write), approve and
+    export answer 409 with the studio's words, record nothing and leave the review as it was: never a 500."""
+    def refuse(image, *args, **kwargs):
+        raise finish.LogoNotCleared(image, finish.logo.NOT_PASSED)
+
+    ready = env.final(PLAIN, size=(820, 1025))
+    person = env.final(PLAIN, review="needs_person", reason="The face could not be checked; please look.")
+    real_record_verdict = finish.record_verdict
+    monkeypatch.setattr(finish, "record_verdict", refuse)
+    for case, body in ((ready, {}), (person, {"note": "checked by eye"})):
+        r = post(client, case.id, "approve", body)
+        assert (r.status_code, r.json()) == (409, LOGO_REFUSED)
+    assert (job(ready.id)["review"], job(ready.id)["review_reason"]) == ("ready", None)
+    assert (job(person.id)["review"], job(person.id)["review_reason"]) == (
+        "needs_person", "The face could not be checked; please look.")
+    assert not env.events("approved")
+
+    monkeypatch.setattr(finish, "record_verdict", real_record_verdict)  # approve, then the export's gate refuses
+    assert post(client, ready.id, "approve").status_code == 200
+    monkeypatch.setattr(finish, "export", refuse)
+    for pdf in (False, True):
+        r = client.post(f"/api/library/{ready.id}/export", json={"pdf": pdf})
+        assert (r.status_code, r.json()) == (409, LOGO_REFUSED)
+    assert job(ready.id)["review"] == "approved" and len(env.events("approved")) == 1
+    assert not env.events("exported") and not (ROOT / "out" / "export" / ready.sid).exists()
 
 
 def test_reject_folder_and_export_served_but_contained(env, client):

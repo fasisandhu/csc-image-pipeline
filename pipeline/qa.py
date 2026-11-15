@@ -21,7 +21,7 @@ from PIL import Image
 
 from . import ledger
 from .colour import de2000, hex_to_rgb, lab_to_srgb, rgb_to_hex, robust_median_lab, srgb_to_lab
-from .compile import compile_file, load_json, resolve_colour
+from .compile import CLIENT_PROMPTS_DIR, PROMPTS_DIR, compile_file, load_json, resolve_colour
 from .providers import ProviderError
 
 ROOT = ledger.ROOT
@@ -260,9 +260,12 @@ def move_to_reject(image: Path, rel_image: str | None = None) -> Path:
 
 
 def checklist(shot_id: str) -> list[str]:
-    compiled = ROOT / "prompts" / f"{shot_id}.json"
-    if compiled.exists():
-        return json.loads(compiled.read_text(encoding="utf-8"))["qa"]
+    """The shot's QA checklist: from its compiled prompts/<id>.json, else out/prompts/<id>.json (a client shot's),
+    else compiled from its spec now."""
+    for folder in (PROMPTS_DIR, CLIENT_PROMPTS_DIR):
+        compiled = folder / f"{shot_id}.json"
+        if compiled.exists():
+            return json.loads(compiled.read_text(encoding="utf-8"))["qa"]
     return compile_file(spec_path(shot_id)).qa
 
 

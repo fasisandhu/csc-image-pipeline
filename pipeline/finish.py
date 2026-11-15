@@ -7,6 +7,7 @@
     python -m pipeline.finish reject <image> --note ""  # record a rejection; the note becomes a pending prompt rule
     python -m pipeline.finish export <image> [--pdf]    # approved only: WebP 1600/800/400 + alt text + caption
 
+Each exported image gets its own folder, out/export/<shot_id>/<image stem>/.
 Approve and export refuse an image whose logo has not cleared logo.gate (the rule the studio follows too).
 """
 from __future__ import annotations
@@ -47,10 +48,14 @@ def _check_logo(image: Path, spec: dict) -> None:
 
 
 def _spec_for(image: Path) -> tuple[dict, dict]:
+    """The image's ledger entry and its shot's spec; a plain SystemExit when either is missing."""
     entry = ledger.find(image)
     if entry is None or not entry.get("shot_id"):
         raise SystemExit(f"error: {image.name} is not in out/log.jsonl with a shot_id")
-    return entry, json.loads(spec_path(entry["shot_id"]).read_text(encoding="utf-8"))
+    try:
+        return entry, json.loads(spec_path(entry["shot_id"]).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise SystemExit(f"error: no spec for {entry['shot_id']}") from None
 
 
 def _derived(image: Path, suffix: str, rgb: np.ndarray, entry: dict, op: str, extra: dict,
@@ -174,9 +179,16 @@ def alt_text(spec: dict) -> str:
     return ", ".join(parts)
 
 
+def export_dir(shot_id: str, image: Path) -> Path:
+    """out/export/<shot_id>/<image stem>/: one folder per exported image, so a second approved image of the same shot
+    (a regeneration, a repair, a composite) never overwrites the first's files, which keep their names."""
+    return ROOT / "out" / "export" / shot_id / Path(image).stem
+
+
 def export(image: Path, pdf: bool = False) -> Path:
     """Approved only, and only once its logo clears logo.gate: the logo is checked first, so a failed logo is refused
-    with its own reason whether or not it was approved (an approval from before the gate included)."""
+    with its own reason whether or not it was approved (an approval from before the gate included). Writes to
+    export_dir and returns it."""
     if (ledger.find(image) or {}).get("shot_id"):  # a logged render: its logo first, approved or not
         _check_logo(image, _spec_for(image)[1])
     if not ledger.events(image, "approved"):
@@ -185,7 +197,7 @@ def export(image: Path, pdf: bool = False) -> Path:
     brand = load_json("brand/brand.json")
     on_model = bool(spec["shot"].get("model", {}).get("present"))
     caption = brand["captions"]["on_model" if on_model else "concept_render"]
-    out_dir = ROOT / "out" / "export" / entry["shot_id"]
+    out_dir = export_dir(entry["shot_id"], image)
     out_dir.mkdir(parents=True, exist_ok=True)
     im = Image.open(image).convert("RGB")
     files = []

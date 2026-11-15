@@ -77,13 +77,23 @@ CROSS_SITE = "This request came from another site and was refused."
 READS = ("GET", "HEAD")  # the only methods a page on another site may use here
 FOLDERS = re.compile(r"(?:[\w.:~-]*[/\\])+(?=[\w.~-])")  # the folder part of a path, "/" or "\"
 SETTING_NAMES = re.compile(r"\b(?=STUDIO_|[A-Z0-9_]*(?:KEY|TOKEN|SECRET|ACCOUNT_ID))[A-Z][A-Z0-9_]{2,}\b")
-# Free text (rule notes and sentences, AI notes, prompts) keeps its ordinary slashes ("cuffs/hem", "1/4"): only the
-# folders of an absolute path (C:\..., d:/..., /home/..., ~/...) or of a path starting in a repo folder are cut.
-REPO_FOLDERS = ("out", "brand", "refs", "specs", "prompts", "pipeline", "studio", "catalogue")
+# Free text (rule notes and sentences, AI notes, prompts) keeps its ordinary slashes ("cuffs/hem", "1/4", "80/20"):
+# only the folders of a path are cut, and its file name stays. A path starts at a drive (C:\, d:/, file:///C:/), a
+# UNC share (\\server\), ~/, one or more ./ or ../ (either slash), a root /x/ or a repo folder, or it is any other
+# path whose last part is a file name with an extension ("docs/x.md"). Only drive and UNC paths may have spaces in a
+# folder name ("C:\Users\John Smith\"); a word with a dot ends one, so "C:\a\x.png and b/c.png" keeps "and".
+REPO_FOLDERS = ("out", "brand", "refs", "specs", "prompts", "pipeline", "studio", "catalogue", "clients")
+_NAME = r"[\w.~-]+"                                         # a folder or file name without a space
+_SEP = r"[\\/]+"                                            # "/" or "\" (doubled in a repr)
+_WIN_WORD = r"[\w~$'()&+-]+"                                # a word of a drive or UNC folder name with spaces
+_WIN_FOLDER = rf"(?:{_WIN_WORD}(?: {_WIN_WORD})+|[\w.~$'()&+-]+){_SEP}"
+_FILE_NAME = r"[\w~-][\w.~-]*\.[A-Za-z][A-Za-z0-9]{0,4}\b"  # a file name with an extension
 PATH_FOLDERS = re.compile(
-    r"(?<![\w./\\-])"                                       # where a path starts, not inside a word or a path
-    r"(?:[A-Za-z]:[\\/]|~[\\/]|[\\/](?=[\w.~-]+[\\/])|(?:\./)?(?:" + "|".join(REPO_FOLDERS) + r")[\\/])"
-    r"(?:[\w.~-]+[\\/])*")                                  # and the folders after it; the file name stays
+    r"(?<![\w./\\:-])(?:"                                   # a path starts outside a word, path or web address
+    rf"(?:(?:file:/+)?[A-Za-z]:{_SEP}|(?:file:)?(?:\\{{2,}}|//)[\w.$-]+{_SEP})(?:{_WIN_FOLDER})*"  # drive or UNC share
+    rf"|(?:~{_SEP}|(?:\.{{1,2}}{_SEP})+|[\\/](?={_NAME}[\\/])|(?:{'|'.join(REPO_FOLDERS)}){_SEP})(?:{_NAME}{_SEP})*"
+    rf"|(?:{_NAME}{_SEP})+(?={_FILE_NAME})"                 # any other path ending in a file name
+    r")")
 ENV_FILE = re.compile(r"(?<![\w.])\.env(?:\.\w+)?\b")
 log = logging.getLogger(__name__)
 
@@ -250,15 +260,16 @@ def file_names_only(text: str) -> str:
 
 
 def public_text(text: str) -> str:
-    """file_names_only, and a setting's name (STUDIO_*, or one with KEY, TOKEN or SECRET) becomes "a setting".
-    For the studio's own messages (errors, reasons, warnings), which may name any path."""
-    return SETTING_NAMES.sub("a setting", file_names_only(text))
+    """For the studio's own messages (errors, reasons, warnings), which may name any path: public_words first, so
+    every path shape loses its folders whole (a folder with a space included), then file_names_only cuts any folder
+    left, and a setting's name (STUDIO_*, or one with KEY, TOKEN or SECRET) becomes "a setting"."""
+    return SETTING_NAMES.sub("a setting", file_names_only(public_words(text)))
 
 
 def public_words(text: str) -> str:
-    """public_text for free text that people or the AI wrote (rule notes and sentences, AI notes, stray text read
-    from an image, prompts, alt text): only absolute paths and repo paths lose their folders, .env becomes "a
-    settings file" and a setting's name "a setting"; every other slash stays ("cuffs/hem", "1/4")."""
+    """For free text that people or the AI wrote (rule notes and sentences, AI notes, stray text read from an image,
+    prompts, alt text): only paths lose their folders (PATH_FOLDERS), .env becomes "a settings file" and a setting's
+    name "a setting"; every other slash stays ("cuffs/hem", "1/4")."""
     return SETTING_NAMES.sub("a setting", ENV_FILE.sub("a settings file", PATH_FOLDERS.sub("", text)))
 
 
@@ -526,6 +537,9 @@ def approve(job_id: int, body: NoteIn, user: str = Depends(current_user)):
             return _refused(conn, job_id)
         try:
             finish.record_verdict(ROOT / latest, "approved", note, by=user)
+        except finish.LogoNotCleared:  # its own logo gate (checked just above, the same rule): the studio's words
+            _undo(conn, job, "approved")
+            return JSONResponse({"error": library.LOGO_NOT_CLEARED}, 409)
         except (Exception, SystemExit):
             log.exception("approval of job %s not recorded", job_id)
             _undo(conn, job, "approved")

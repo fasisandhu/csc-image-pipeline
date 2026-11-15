@@ -21,14 +21,13 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import ledger
+from . import artwork, ledger
 from .colour import de2000, hex_to_rgb, lab_to_srgb, robust_median_lab, srgb_to_lab
 from .compile import is_missing, load_json
 from .designs import design_for, rgba_png
 
 ROOT = ledger.ROOT
 PNG_DIR = ROOT / "brand" / "designs" / "png"
-RASTER_WIDTH = 1200
 ASSUMED_CHEST_WIDTH_CM = 60.0  # flat chest width, used only until catalogue measurements are filled in
 LINEAGE_STEPS = 20  # how far made_from_composite follows source links
 
@@ -45,24 +44,17 @@ class LogoError(ValueError):
 # --- artwork ------------------------------------------------------------------------------
 
 def rasterize(svg: Path) -> tuple[Path, Path]:
+    """Our own sample designs (trusted files, rendered in-process). Client uploads go through pipeline.artwork."""
     import resvg_py
 
     PNG_DIR.mkdir(parents=True, exist_ok=True)
-    data = bytes(resvg_py.svg_to_bytes(svg_path=str(svg), width=RASTER_WIDTH))
+    data = bytes(resvg_py.svg_to_bytes(svg_path=str(svg), width=artwork.RASTER_WIDTH))
     rgba = Image.open(io.BytesIO(data)).convert("RGBA")
     rgba = rgba.crop(rgba.getbbox())  # size_cm applies to the visible artwork, not the SVG canvas
     out = PNG_DIR / f"{svg.stem}.png"
     rgba.save(out)
-    arr = np.asarray(rgba).astype(float)
-    ink = arr[..., 3] > 128
-    ink_l = srgb_to_lab(arr[..., :3][ink]).mean(axis=0)[0] if ink.any() else 50
-    bg = (217, 217, 217) if ink_l < 50 else (51, 51, 51)
-    flat = Image.new("RGB", rgba.size, bg)
-    pad = Image.new("RGB", (int(rgba.width * 1.15), int(rgba.height * 1.15)), bg)
-    flat.paste(rgba, (0, 0), rgba)
-    pad.paste(flat, ((pad.width - flat.width) // 2, (pad.height - flat.height) // 2))
     ref = PNG_DIR / f"{svg.stem}_ref.png"
-    pad.save(ref)
+    artwork.ref_image(rgba).save(ref)
     return out, ref
 
 

@@ -59,7 +59,7 @@ csc-image-pipeline/
 ├── CLAUDE.md
 ├── .env.example          # key names only, no values
 ├── .gitignore
-├── requirements.txt      # google-genai, requests, pillow, opencv-python, python-dotenv, resvg-py, claude-agent-sdk, fastapi, uvicorn
+├── requirements.txt      # google-genai, requests, pillow, opencv-python, python-dotenv, resvg-py, claude-agent-sdk, fastapi, uvicorn, pymupdf
 ├── requirements-dev.txt  # test-only dependencies (pytest, httpx)
 ├── brand/
 │   ├── brand.json        # name, colours (hex + Pantone), fonts, style_block, captions

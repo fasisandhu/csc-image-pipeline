@@ -5,6 +5,8 @@ opencv-python==5.0.0.93
 python-dotenv==1.2.4
 # logo OCR uses Gemini vision (pipeline/providers/vision.py) instead of pytesseract
 resvg_py==0.5.0
+# client PDF logos (pipeline/artwork.py); AGPL-3.0, fine for this internal, non-distributed tool
+pymupdf==2.1
 claude-agent-sdk==0.2.182
 fastapi==0.163.0
 uvicorn==0.54.0

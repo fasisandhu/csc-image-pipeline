@@ -319,6 +319,67 @@ def test_entity_expansion_runs_once_so_a_bare_amp_cannot_chain():
     assert b"#123456" in clean_svg(illustrator_svg(subset))[0]  # the real header still reads
 
 
+def entity_svg(subset: str, body: str = "<rect/>") -> bytes:
+    return (f"<!DOCTYPE svg [{subset}]>" + HEAD + body + "</svg>").encode()
+
+
+def test_entity_names_are_capped_and_every_reference_is_found():
+    """Names are capped at 64 characters (Illustrator's are at most 9). One fixed pattern finds every reference: a
+    declared name is expanded, any other is left for the parser, which refuses it."""
+    longest = "n" * 64
+    assert b"<desc>LONG</desc>" in clean_svg(entity_svg(f'<!ENTITY {longest} "LONG">', f"<desc>&{longest};</desc>"))[0]
+    refused(BAD_SVG, clean_svg, entity_svg(f'<!ENTITY {"n" * 65} "x">'))
+    odd = {"a.b-c_d": "DOTTED", "tété": "ACCENT", "sup²": "SUPER", "a": "SHORT", "ab": "LONG", "a.b": "DOT"}
+    subset = "".join(f'<!ENTITY {name} "{value}">' for name, value in odd.items())
+    out, _ = clean_svg(entity_svg(subset, "<desc>" + "|".join(f"&{name};" for name in odd) + "&amp;&#38;</desc>"))
+    assert "<desc>DOTTED|ACCENT|SUPER|SHORT|LONG|DOT&amp;&amp;</desc>" in out.decode()
+    refused(BAD_SVG, clean_svg, entity_svg(subset, "<desc>&abc;</desc>"))  # undeclared
+    refused(BAD_SVG, clean_svg, entity_svg(subset, f"<desc>&{'n' * 65};</desc>"))  # too long to be declared
+
+
+ENTITY_NAME_CHILD = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from pipeline import artwork
+head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+longest = ["p" * 62 + f"{i:02d}" for i in range(50)]
+cases = {  # subset, body, expected result
+    "two names sharing a 40K prefix": ("".join(f'<!ENTITY {"p" * 40_000}{i} "y">' for i in range(2)), "", "BAD_SVG"),
+    "a 100K-character name": (f'<!ENTITY {"n" * 100_000} "y">', "", "BAD_SVG"),
+    "two names sharing a 320K prefix (108 s before)": (
+        "".join(f'<!ENTITY {"p" * 320_000}{i} "y">' for i in range(2)), "", "BAD_SVG"),
+    "50 names of 64 characters, 5 MB of references": (
+        "".join(f'<!ENTITY {name} "y">' for name in longest), "".join(f"&{name};" for name in longest) * 1_500,
+        "expanded"),
+}
+for label, (subset, body, expected) in cases.items():
+    data = f"<!DOCTYPE svg [{subset}]>{head}<desc>{body}</desc></svg>".encode()
+    started = time.perf_counter()
+    try:
+        out, _ = artwork.clean_svg(data)
+        result = "expanded" if b"<desc>" + b"y" * 75_000 + b"</desc>" in out else "accepted, not expanded"
+    except artwork.ArtworkError as e:
+        result = "BAD_SVG" if str(e) == artwork.BAD_SVG else str(e)
+    elapsed = time.perf_counter() - started
+    if result != expected:
+        sys.exit(f"{label}: {result}; expected {expected}")
+    if elapsed > 1:
+        sys.exit(f"{label}: took {elapsed:.1f} s; entity names must be capped and matched by one fixed pattern")
+"""
+
+
+def test_long_entity_names_cannot_stall_the_studio():
+    """_expand used to compile an alternation of the declared names per file. re compiles names sharing a long prefix
+    in quadratic time, in the studio process: 640 KB took 108 s, a 10 MB file about 7 hours. Names are now capped at
+    64 characters and found with one fixed pattern. A child process keeps a regression from hanging the suite."""
+    try:
+        proc = subprocess.run([sys.executable, "-I", "-c", ENTITY_NAME_CHILD, str(ROOT)], capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        pytest.fail("long entity names stalled clean_svg for over 60 s: names must be capped and matched by a fixed "
+                    "pattern, never compiled from the file")
+    assert proc.returncode == 0, proc.stderr.decode()[-500:]
+
+
 def test_svg_live_text_warns():
     _, warnings = clean_svg((HEAD + '<text x="0" y="50">ACME</text></svg>').encode())
     assert LIVE_TEXT in warnings
@@ -680,6 +741,45 @@ def test_jpx_soft_mask_is_sized_from_its_codestream(monkeypatch):
         doc.xref_set_key(smask, key, value)
     monkeypatch.setattr(artwork, "MAX_PIXELS", 10_000)
     refused(TOO_MANY_PIXELS, read_pdf, doc.tobytes(garbage=0))
+
+
+def filter_fanout_pdf(fanout: int) -> bytes:
+    """A 10x10 picture whose /Filter is a reference to an array of `fanout` references, each to an array of `fanout`
+    references to /X: fanout squared lookups for a walk that follows them all."""
+    raw = bytes(100)
+    content = b"q 200 0 0 200 0 0 cm /Im0 Do Q"
+    return b"".join([
+        b"%PDF-1.7\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj\n",
+        b"3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<</XObject<</Im0 4 0 R>>>>/Contents 5 0 R>>"
+        b" endobj\n",
+        b"4 0 obj <</Type/XObject/Subtype/Image/Width 10/Height 10/ColorSpace/DeviceGray/BitsPerComponent 8/Filter 6 0 R"
+        + f"/Length {len(raw)}>>stream\n".encode() + raw + b"\nendstream endobj\n",
+        f"5 0 obj <</Length {len(content)}>>stream\n".encode() + content + b"\nendstream endobj\n",
+        b"6 0 obj [" + b"7 0 R " * fanout + b"] endobj\n",
+        b"7 0 obj [" + b"8 0 R " * fanout + b"] endobj\n",
+        b"8 0 obj /X endobj\ntrailer <</Root 1 0 R/Size 9>>\n%%EOF\n",
+    ])
+
+
+def test_filter_references_are_bounded(monkeypatch):
+    """Two levels of 1,000 references in /Filter: following them all ran for the whole timeout (PDF_SLOW). A real
+    chain names about four filters, so past 8 names and references in all the PDF is refused, at once."""
+    from pipeline import _pdf_child
+    monkeypatch.setattr(artwork, "PDF_TIMEOUT_S", 10)
+    refused(BAD_PDF, read_pdf, filter_fanout_pdf(1_000))
+    eight = "[" + " ".join(f"/F{i}" for i in range(8)) + "]"
+    assert _pdf_child._filters(None, eight) == [f"F{i}" for i in range(8)]
+    refused(BAD_PDF, _pdf_child._filters, None, eight.replace("]", " /F8]"))
+    doc = pymupdf.open(stream=filter_fanout_pdf(1))  # 3 references and 1 name, three levels deep: within the bound
+    assert _pdf_child._filters(doc, "6 0 R") == ["X"]
+    doc = pymupdf.open(stream=filter_fanout_pdf(2))  # 1 + 2 + 4 references and 4 names
+    refused(BAD_PDF, _pdf_child._filters, doc, "6 0 R")
+    # a long run of digits in the value (here a string) no longer makes the token scan backtrack: 20,000 took 2 s
+    digits = filter_fanout_pdf(1).replace(b"/Filter 6 0 R", b"/Filter [(" + b"1" * 1_000_000 + b")]")
+    try:
+        read_pdf(digits)  # MuPDF ignores the bogus filter; what matters is that the timeout is not reached
+    except ArtworkError as e:
+        assert str(e) != PDF_SLOW
 
 
 def test_mupdf_overly_large_image_is_too_many_pixels():

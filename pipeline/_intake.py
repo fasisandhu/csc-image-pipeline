@@ -37,6 +37,7 @@ MAX_SVG_DEPTH = 24  # resvg overflows its stack near 90 levels; each opacity gro
 MAX_SVG_ELEMENTS = 250_000  # far above any logo; bounds the parsed tree and resvg's work
 MAX_SVG_ENTITIES = 50  # Illustrator declares about ten namespace entities
 MAX_ENTITY_CHARS = 256
+MAX_ENTITY_NAME_CHARS = 64  # Illustrator's entity names are at most 9 characters
 
 # --- messages: plain words for the page ---------------------------------------------------------
 
@@ -118,9 +119,15 @@ _DOCTYPE_DECL = re.compile(
     r"""<!DOCTYPE\s++svg"""
     r"""(?:\s++PUBLIC\s++(["'])-//W3C//DTD SVG [^"'<>\[\]]*+\1\s++(["'])[^"'<>\[\]]*+\2)?"""
     r"""\s*+(?:\[([^\]]*+)\]\s*+)?>""")
+# An entity name, at most MAX_ENTITY_NAME_CHARS long. A longer name doesn't match: refused where it is declared, left
+# for the parser (which refuses it as undeclared) where it is referenced.
+_ENTITY_NAME = rf"[A-Za-z_][\w.-]{{0,{MAX_ENTITY_NAME_CHARS - 1}}}+"
 # One entity declaration: a name and a quoted literal with no &, % or < in it (no references, no parameter
 # entities, no markup). Anything else in the subset (SYSTEM, %, ELEMENT, ATTLIST, comments) is refused.
-_ENTITY_DECL = re.compile(r"""\s*+<!ENTITY\s++([A-Za-z_][\w.-]*+)\s++(?:"([^"&%<]*+)"|'([^'&%<]*+)')\s*+>""")
+_ENTITY_DECL = re.compile(rf"""\s*+<!ENTITY\s++({_ENTITY_NAME})\s++(?:"([^"&%<]*+)"|'([^'&%<]*+)')\s*+>""")
+# Every entity reference, found with this one fixed pattern: compiling one from a file's declared names took
+# quadratic time in their shared prefix (640 KB took 108 s) and left each pattern in re's cache.
+_ENTITY_REF = re.compile(rf"&({_ENTITY_NAME});")
 _PREDEFINED = {"amp", "lt", "gt", "quot", "apos"}
 _DOCTYPE = re.compile(r"<!\s*+(?:DOCTYPE|ENTITY)", re.I)
 _CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.S)
@@ -166,21 +173,23 @@ def _entities(subset: str) -> dict[str, str]:
 
 def _expand(text: str, entities: dict[str, str], cap: int) -> str:
     """Replace each &name; of a declared entity with its literal, escaped for XML, in one pass that counts the output
-    and stops past `cap`. Expanded text is never scanned again: a bare & next to a value ("&&a;;" with a = "b")
-    leaves "&b;" for the parser, which refuses it as undeclared, instead of expanding it uncounted."""
+    and stops past `cap`. Any other reference (&amp;, an undeclared name) is left as it is, for the parser. Expanded
+    text is never scanned again: a bare & next to a value ("&&a;;" with a = "b") leaves "&b;" for the parser, which
+    refuses it as undeclared, instead of expanding it uncounted."""
     values = {name: escape(literal, {'"': "&quot;", "'": "&apos;"}) for name, literal in entities.items()}
-    reference = re.compile("&(" + "|".join(re.escape(name) for name in values) + ");")
     size = len(text)
 
     def value_of(m: re.Match) -> str:
         nonlocal size
-        value = values[m.group(1)]
+        value = values.get(m.group(1))
+        if value is None:
+            return m.group(0)
         size += len(value) - len(m.group(0))
         if size > cap:
             raise ArtworkError(BAD_SVG)
         return value
 
-    return reference.sub(value_of, text)
+    return _ENTITY_REF.sub(value_of, text)
 
 
 def _without_doctype(text: str) -> str:

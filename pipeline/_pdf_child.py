@@ -130,20 +130,33 @@ def _siz_pixels(data: bytes) -> int | None:
     return width * height if width > 0 and height > 0 else None
 
 
-_FILTER_TOKEN = re.compile(r"/(\w+)|(\d+)\s+\d+\s+R")
+# A name, or a reference that starts a run of digits: without the lookbehind, a long run of digits (in a string, say)
+# was retried from every digit, which is quadratic.
+_FILTER_TOKEN = re.compile(r"/(\w++)|(?<!\d)(\d++)\s++\d++\s++R")
+_MAX_FILTER_TOKENS = 8  # a real /Filter chain names about four filters
 
 
-def _filters(doc, value: str, depth: int = 0) -> list[str]:
-    """The filter names in a /Filter value, following indirect references ("9 0 R", "[9 0 R]") a few levels deep;
-    BAD_PDF past that."""
-    if depth > 3:
-        raise ArtworkError(BAD_PDF)
+def _filters(doc, value: str) -> list[str]:
+    """The filter names in a /Filter value, following indirect references ("9 0 R", "[9 0 R]") up to three levels
+    deep. BAD_PDF past that, or once the walk has seen more than _MAX_FILTER_TOKENS names and references in all:
+    arrays of 5,000 references at two levels kept the child busy for the whole timeout."""
     names: list[str] = []
-    for m in _FILTER_TOKEN.finditer(value):
-        if m.group(1):
-            names.append(m.group(1))
-        else:
-            names += _filters(doc, doc.xref_object(int(m.group(2)), compressed=True), depth + 1)
+    seen = 0
+
+    def walk(value: str, depth: int) -> None:
+        nonlocal seen
+        if depth > 3:
+            raise ArtworkError(BAD_PDF)
+        for m in _FILTER_TOKEN.finditer(value):
+            seen += 1
+            if seen > _MAX_FILTER_TOKENS:
+                raise ArtworkError(BAD_PDF)
+            if m.group(1):
+                names.append(m.group(1))
+            else:
+                walk(doc.xref_object(int(m.group(2)), compressed=True), depth + 1)
+
+    walk(value, 0)
     return names
 
 

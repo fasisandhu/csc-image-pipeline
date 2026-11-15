@@ -8,6 +8,7 @@ import time
 import tracemalloc
 import warnings
 import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +19,8 @@ from PIL import Image, ImageDraw
 from pipeline import artwork
 from pipeline.artwork import (
     BAD_PDF, BAD_SVG, BG_KEPT, BG_REMOVED, EMBEDDED_PICTURE, EMPTY, LIVE_TEXT, MAX_SVG_DEPTH, MAX_SVG_ELEMENTS,
-    MAX_UPLOAD_BYTES, MISMATCH, NO_ART, PDF_LOCKED, PDF_SLOW, TOO_BIG, TOO_MANY_PIXELS, WRONG_TYPE, ArtworkError,
+    MAX_UPLOAD_BYTES, MISMATCH, NO_ART, PDF_LOCKED, PDF_SLOW, PNG_MAGIC, TOO_BIG, TOO_MANY_PIXELS, WRONG_TYPE,
+    ArtworkError,
     clean_raster, clean_svg, garment_tone, ink_colours, ink_profile, ppi_at, rasterize_svg, read_pdf, ref_image,
     remove_background, sharp_up_to_cm, sniff, svg_has_picture,
 )
@@ -242,10 +244,67 @@ def test_public_svg_doctype_is_allowed_and_removed():
     assert sniff(data, "logo.svg") == "svg"
     out, warnings_ = clean_svg(data)
     assert b"DOCTYPE" not in out and b"#123456" in out and warnings_ == []
-    for doctype in ('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd" [<!ENTITY a "x">]>',  # internal subset
+    for doctype in ('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd" [<!ELEMENT svg ANY>]>',  # not an entity
                     '<!DOCTYPE svg SYSTEM "file:///C:/Windows/win.ini">',  # not a public SVG DTD
                     '<!DOCTYPE svg PUBLIC "-//EVIL//DTD X//EN" "http://evil.example/x.dtd">'):
         refused(BAD_SVG, clean_svg, (doctype + HEAD + "</svg>").encode())
+
+
+ADOBE_ENTITIES = {"ns_extend": "http://ns.adobe.com/Extensibility/1.0/", "ns_ai": "http://ns.adobe.com/AdobeIllustrator/10.0/",
+                  "ns_graphs": "http://ns.adobe.com/Graphs/1.0/", "ns_vars": "http://ns.adobe.com/Variables/1.0/",
+                  "ns_imrep": "http://ns.adobe.com/ImageReplacement/1.0/", "ns_sfw": "http://ns.adobe.com/SaveForWeb/1.0/",
+                  "ns_pdf": "http://ns.adobe.com/pdf/1.3/", "ns_x": "adobe:ns:meta/"}
+
+
+def illustrator_svg(subset: str) -> bytes:
+    """The shape of an Illustrator export: namespace entities in the DTD, used in xmlns attributes and in a
+    foreignObject switch that holds Illustrator's private data."""
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<!-- Generator: Adobe Illustrator 15.0.0, SVG Export Plug-In -->\n'
+            '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" ['
+            f'{subset}\n]>\n'
+            '<svg version="1.1" xmlns:x="&ns_extend;" xmlns:i="&ns_ai;" xmlns:graph="&ns_graphs;" '
+            f'xmlns="{SVG_NS}" xmlns:xlink="{XLINK_NS}" x="0px" y="0px" width="100px" height="100px" viewBox="0 0 100 100">\n'
+            '<switch><foreignObject requiredExtensions="&ns_ai;" x="0" y="0" width="1" height="1">'
+            '<i:pgfRef xlink:href="#adobe_illustrator_pgf"/></foreignObject>'
+            '<g i:extraneous="self"><rect fill="#123456" width="50" height="50"/></g></switch>\n'
+            '<i:pgf id="adobe_illustrator_pgf"><![CDATA[eJzt1MEJADAIA8F/]]></i:pgf>\n</svg>').encode()
+
+
+def test_illustrator_entity_subset_is_expanded_and_removed():
+    subset = "".join(f'\n\t<!ENTITY {name} "{value}">' for name, value in ADOBE_ENTITIES.items())
+    data = illustrator_svg(subset)
+    assert sniff(data, "logo.svg") == "svg"
+    out, notes = clean_svg(data)
+    text = out.decode()
+    assert "DOCTYPE" not in text and "ENTITY" not in text and "&ns_" not in text
+    assert "#123456" in text and "foreignObject" not in text and "pgf" not in text and notes == []
+
+
+@pytest.mark.parametrize("subset", [
+    '<!ENTITY a "lol"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">',  # billion laughs starts with a nested reference
+    '<!ENTITY ns_extend "x"><!ENTITY ns_ai "&ns_extend;">',  # a nested reference
+    '<!ENTITY % p "x"><!ENTITY ns_extend "y">',  # a parameter entity
+    '<!ENTITY ns_extend SYSTEM "file:///C:/Windows/win.ini">',  # an external entity
+    '<!ENTITY ns_extend PUBLIC "-//X//EN" "http://evil.example/e">',
+    '<!ELEMENT svg ANY><!ENTITY ns_extend "x">',
+    '<!ATTLIST svg x CDATA "y"><!ENTITY ns_extend "x">',
+    '<!-- a comment --><!ENTITY ns_extend "x">',
+    '<!ENTITY ns_extend "x%y">',  # % inside a literal
+    '<!ENTITY amp "x">',  # redefining a predefined entity
+    "".join(f'<!ENTITY e{i} "x">' for i in range(51)),  # more than 50
+    f'<!ENTITY ns_extend "{"x" * 257}">',  # a literal over 256 characters
+], ids=["billion-laughs", "nested", "parameter", "system", "public", "element", "attlist", "comment", "percent",
+        "predefined", "too-many", "too-long"])
+def test_unsafe_entity_subsets_are_refused(subset):
+    refused(BAD_SVG, clean_svg, illustrator_svg(subset))
+
+
+def test_entity_expansion_is_capped():
+    """Each &e; (3 characters) becomes 256: 40,000 of them would grow a 120 KB file to 10 MB."""
+    doc = (f'<!DOCTYPE svg [<!ENTITY e "{"x" * 256}">]>' + HEAD + "<desc>" + "&e;" * 40_000 + "</desc></svg>").encode()
+    refused(BAD_SVG, clean_svg, doc)
+    small = (f'<!DOCTYPE svg [<!ENTITY e "{"x" * 256}">]>' + HEAD + "<desc>" + "&e;" * 10 + "</desc></svg>").encode()
+    assert clean_svg(small)[0].count(b"x" * 256) == 10
 
 
 def test_svg_live_text_warns():
@@ -292,13 +351,13 @@ KEY_NAMES = ("GEMINI_API_KEY", "CLOUDFLARE_API_TOKEN", "STUDIO_OWNER_ANTHROPIC_A
 def test_children_never_get_the_keys(tmp_path, monkeypatch):
     for key in KEY_NAMES:
         monkeypatch.setenv(key, "sentinel-not-a-key")
-    seen, real_run = [], artwork.subprocess.run
+    seen, real_popen = [], subprocess.Popen
 
     def spy(*args, **kwargs):
         seen.append(kwargs["env"])
-        return real_run(*args, **kwargs)
+        return real_popen(*args, **kwargs)
 
-    monkeypatch.setattr(artwork.subprocess, "run", spy)
+    monkeypatch.setattr(artwork.subprocess, "Popen", spy)
     svg = tmp_path / "dot.svg"
     svg.write_text(f'<svg xmlns="{SVG_NS}" width="10" height="10"><circle cx="5" cy="5" r="3"/></svg>', encoding="utf-8")
     rgba, _ = rasterize_svg(svg)
@@ -307,6 +366,41 @@ def test_children_never_get_the_keys(tmp_path, monkeypatch):
     assert len(seen) == 2  # the resvg child and the PDF child
     for env in seen:
         assert not set(KEY_NAMES) & set(env) and "sentinel-not-a-key" not in env.values()
+
+
+def test_child_memory_is_capped():
+    """Each child runs in a Windows job object (RLIMIT_AS elsewhere) capped at CHILD_MEMORY_MB."""
+    over = (artwork.CHILD_MEMORY_MB + 64) * 1024 * 1024
+    run = artwork._run_child(f"try:\n    block = bytearray({over})\nexcept MemoryError:\n    out.write(b'capped')\n"
+                             "out.flush()\n", [], b"", 30)
+    assert bytes(run.out) == b"capped"
+    run = artwork._run_child("block = bytearray(64 * 1024 * 1024)\nout.write(b'fine')\nout.flush()\n", [], b"", 30)
+    assert bytes(run.out) == b"fine"
+
+
+def test_filter_bomb_svg_hits_the_cap_not_the_machine(tmp_path):
+    """Four nested blur filters over a huge region: under 1 KB, and it drove the render child past 2.9 GB."""
+    svg = tmp_path / "filters.svg"
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 400"><filter id="b" x="-100000%" '
+                   'y="-100000%" width="200000%" height="200000%"><feGaussianBlur stdDeviation="1"/></filter>'
+                   + '<g filter="url(#b)">' * 4 + '<rect width="100" height="400" fill="red"/>' + "</g>" * 4 + "</svg>",
+                   encoding="utf-8")
+    refused(TOO_MANY_PIXELS, rasterize_svg, svg)
+
+
+PDF_CHILD_IMPORTS = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import pipeline._pdf_child
+print(sorted(name for name in ("cv2", "numpy") if name in sys.modules))
+"""
+
+
+def test_pdf_child_imports_neither_cv2_nor_numpy():
+    """numpy alone commits about 390 MB on Windows; the PDF child needs neither it nor cv2."""
+    proc = subprocess.run([sys.executable, "-I", "-c", PDF_CHILD_IMPORTS, str(ROOT)], capture_output=True, text=True,
+                          timeout=60)
+    assert proc.stdout.strip() == "[]", proc.stderr[-500:]
 
 
 def test_render_canvas_is_bounded(tmp_path):
@@ -496,6 +590,118 @@ def test_pdf_with_any_picture_is_raster_artwork(name):
     assert EMBEDDED_PICTURE in art.warnings
     render = Image.open(io.BytesIO(art.raster))
     assert max(render.size) == pytest.approx(2400, abs=1)  # the cropped page, not one image out of it
+
+
+def jpx_pdf(jpx: bytes, claimed: tuple[int, int]) -> bytes:
+    """A full-page JPX picture whose image dictionary claims `claimed` as its size."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=200)
+    page.insert_image(page.rect, stream=encoded(Image.new("RGB", (10, 10), "red")))
+    xref = page.get_images(full=True)[0][0]
+    doc.update_stream(xref, jpx, compress=False)
+    for key, value in (("Filter", "/JPXDecode"), ("DecodeParms", "null"), ("SMask", "null"),
+                       ("Width", str(claimed[0])), ("Height", str(claimed[1]))):
+        doc.xref_set_key(xref, key, value)
+    return doc.tobytes(garbage=0)
+
+
+def jpx(size: tuple[int, int], jp2: bool) -> bytes:
+    img = Image.new("RGB", size, (90, 31, 43))
+    ImageDraw.Draw(img).ellipse((size[0] // 4, size[1] // 4, size[0] * 3 // 4, size[1] * 3 // 4), fill="white")
+    buf = io.BytesIO()
+    img.save(buf, "JPEG2000", no_jp2=not jp2)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("jp2", [False, True], ids=["j2k-codestream", "jp2-file"])
+def test_jpx_size_comes_from_its_codestream(monkeypatch, jp2):
+    """MuPDF decodes JPX at the size its codestream gives: a dictionary saying 10x10 over a 1000x1000 codestream
+    returned a 10000x10000 raster before (the child peaked at 1.04 GB)."""
+    monkeypatch.setattr(artwork, "MAX_PIXELS", 10_000)
+    refused(TOO_MANY_PIXELS, read_pdf, jpx_pdf(jpx((1000, 1000), jp2), (10, 10)))
+    monkeypatch.undo()
+    art = read_pdf(jpx_pdf(jpx((200, 100), jp2), (200, 100)))  # an honest JPX still reads, as a scan
+    assert art.vector is False and Image.open(io.BytesIO(art.raster)).size == (200, 100)
+
+
+def test_jpx_without_a_readable_size_is_refused():
+    refused(BAD_PDF, read_pdf, jpx_pdf(b"\x00\x00\x00\x0cjP  \r\n\x87\nnot a codestream", (10, 10)))
+
+
+def huge_inline_picture() -> bytes:
+    """A 2 KB PDF: a 25000 x 25000 (625 MP) grey inline picture, flate inside a flate content stream."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=600)
+    page.draw_rect(pymupdf.Rect(10, 10, 590, 590), color=(0, 0, 0), width=2)
+    squeeze, row_block, parts = zlib.compressobj(9), b"\x80" * (25_000 * 1_000), []
+    for _ in range(25):
+        parts.append(squeeze.compress(row_block))
+    parts.append(squeeze.flush())
+    contents = page.get_contents()[0]
+    doc.update_stream(contents, doc.xref_stream(contents) + b"\nq 500 0 0 500 50 50 cm BI /W 25000 /H 25000 /CS /G "
+                      b"/BPC 8 /F /Fl ID " + b"".join(parts) + b"\nEI Q\n", compress=True)
+    return doc.tobytes(garbage=0)
+
+
+def test_huge_inline_picture_is_refused_under_the_cap():
+    """Inline pictures aren't listed by get_images; MuPDF loads them when it first reads the page (inside the
+    child's memory cap), and the pixel total then refuses this one before anything else runs."""
+    data = huge_inline_picture()
+    assert len(data) < 4096
+    refused(TOO_MANY_PIXELS, read_pdf, data)
+
+
+def shading_beside_a_square() -> bytes:
+    doc = pymupdf.open()
+    page = doc.new_page(width=300, height=300)
+    page.draw_rect(pymupdf.Rect(10, 10, 100, 100), color=None, fill=(0, 0, 0))
+    shading = doc.get_new_xref()
+    doc.update_object(shading, "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 300 0] /Function "
+                               "<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>")
+    kind, value = doc.xref_get_key(page.xref, "Resources")
+    doc.xref_set_key(int(value.split()[0]), "Shading", f"<< /S0 {shading} 0 R >>")
+    contents = page.get_contents()[0]
+    doc.update_stream(contents, doc.xref_stream(contents) + b"\nq 150 150 100 100 re W n /S0 sh Q\n")
+    return doc.tobytes()
+
+
+def test_gradient_beside_art_is_kept_in_the_area_and_preview():
+    """The content area comes from MuPDF's bbox log, so a raw shading counts: it was cropped away before, with
+    vector=True. A gradient is a picture inside the file, so the page is raster artwork."""
+    art = read_pdf(shading_beside_a_square())
+    assert art.vector is False and EMBEDDED_PICTURE in art.warnings
+    preview = Image.open(io.BytesIO(art.page_png)).convert("RGB")
+    sx, sy = preview.width / 300, preview.height / 300  # the area is the whole page: the log doesn't clip a shading
+    r, g, b = preview.getpixel((int(200 * sx), int(100 * sy)))  # inside the gradient (page y is top-down)
+    assert r + b > 2 * g + 100, (r, g, b)
+    assert preview.getpixel((int(50 * sx), int(50 * sy))) == (0, 0, 0)  # the square
+
+
+def test_inline_picture_alone_is_raster_artwork():
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=200)
+    page.draw_rect(pymupdf.Rect(0, 0, 1, 1), color=None, fill=None)  # an empty path, so the page has a content stream
+    contents = page.get_contents()[0]
+    doc.update_stream(contents, b"q 100 0 0 100 50 50 cm BI /W 2 /H 2 /CS /G /BPC 8 ID \x00\xff\xff\x00 EI Q\n")
+    art = read_pdf(doc.tobytes())  # it read as NO_ART before
+    assert art.vector is False and art.raster is not None and EMBEDDED_PICTURE in art.warnings
+
+
+def test_child_reply_is_capped(monkeypatch):
+    monkeypatch.setattr(artwork, "MAX_REPLY_BYTES", 8192)
+    refused(TOO_MANY_PIXELS, read_pdf, vector_pdf())  # the child sees its preview won't fit and says so
+    monkeypatch.setattr(artwork, "_PDF_CHILD", "out.write(b'x' * 100_000)\nout.flush()\n")
+    refused(TOO_MANY_PIXELS, read_pdf, vector_pdf())  # the parent stops reading past the cap
+
+
+def test_reply_png_sizes_are_checked(monkeypatch):
+    """Defence in depth: the parent reads each PNG's IHDR and refuses one over MAX_PIXELS, whatever the child said."""
+    huge = PNG_MAGIC + b"\x00\x00\x00\rIHDR" + (100_000).to_bytes(4, "big") * 2 + b"\x08\x02\x00\x00\x00"
+    reply = (b'{"pages": 1, "vector": false, "warnings": [], "sizes": [-1, %d, %d]}\n' % (len(huge), len(huge))
+             + huge + huge)
+    monkeypatch.setattr(artwork, "_PDF_CHILD", f"import base64\nout.write(base64.b64decode('{base64.b64encode(reply).decode()}'))"
+                                               "\nout.flush()\n")
+    refused(TOO_MANY_PIXELS, read_pdf, vector_pdf())
 
 
 # --- raster -------------------------------------------------------------------------------------

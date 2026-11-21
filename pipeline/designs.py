@@ -12,7 +12,8 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 BRAND_REGISTRY = ROOT / "brand" / "designs" / "designs.json"
-CLIENTS_DIR = ROOT / "clients"  # client artwork and its registry: git-ignored, never committed
+CLIENTS_FOLDER = "clients"  # how the registry spells a client file: clients/<slug>/<name>, wherever CLIENTS_DIR is
+CLIENTS_DIR = ROOT / CLIENTS_FOLDER  # client artwork and its registry: git-ignored, never committed
 CLIENT_REGISTRY = CLIENTS_DIR / "designs.json"  # {"designs": [...]}; no file means no client logos yet
 CLIENT_ID_PREFIX = "client-"
 # Reads and pipeline.clients' read-change-write take this one lock, so in this process a read never has the registry
@@ -32,10 +33,10 @@ def is_client(artwork: str) -> bool:
         return True
     try:
         parts = [p.casefold() for p in (ROOT / posix).resolve().parts]  # an absolute artwork replaces ROOT
-        under = [p.casefold() for p in CLIENTS_DIR.resolve().parts]
+        folders = [[p.casefold() for p in d.resolve().parts] for d in (CLIENTS_DIR, ROOT / CLIENTS_FOLDER)]
     except (OSError, ValueError, RuntimeError):
         return False
-    return len(parts) > len(under) and parts[:len(under)] == under
+    return any(len(parts) > len(under) and parts[:len(under)] == under for under in folders)
 
 
 def brand_designs() -> list[dict]:
@@ -91,11 +92,26 @@ def is_raster(artwork: str) -> bool:
     return is_client(artwork)
 
 
+def client_path(stored: str) -> str:
+    """Where a client file the registry names (clients/<slug>/<name>) is on disk, as a path opened from the repo root:
+    the same text while CLIENTS_DIR is the repo's clients/ folder, absolute when it is elsewhere (the tests keep it in
+    a temporary folder). A path outside clients/ is returned as it is."""
+    try:
+        rest = PurePosixPath(stored.replace("\\", "/")).relative_to(CLIENTS_FOLDER)
+    except ValueError:
+        return stored
+    path = CLIENTS_DIR.joinpath(*rest.parts)
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 def rgba_png(artwork: str) -> str:
     """Transparent raster of the artwork: ground truth for compositing and outline checks."""
     entry = client_entry(artwork)
     if entry is not None:
-        return entry["png"]
+        return client_path(entry["png"])
     p = Path(artwork)
     return p.as_posix() if p.suffix.lower() == ".png" else (Path("brand/designs/png") / f"{p.stem}.png").as_posix()
 
@@ -104,6 +120,6 @@ def ref_png(artwork: str) -> str:
     """Artwork flattened on a contrasting grey, used as a generator reference image (no SVG input)."""
     entry = client_entry(artwork)
     if entry is not None:
-        return entry["ref_png"]
+        return client_path(entry["ref_png"])
     p = Path(artwork)
     return p.as_posix() if p.suffix.lower() == ".png" else (Path("brand/designs/png") / f"{p.stem}_ref.png").as_posix()

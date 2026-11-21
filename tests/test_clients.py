@@ -1,7 +1,7 @@
 """Client logo registry (pipeline.clients): upload, text proposal, confirmation, and the raster rule.
 
-Fake vision and an in-memory ledger: no paid calls. The registry is the conftest's isolated temporary file; files go
-under clients/zz-test-*, removed by the client_folders fixture.
+Fake vision and an in-memory ledger: no paid calls. The registry is the conftest's isolated temporary file, and the
+files go under the conftest's temporary clients/ folder (designs.CLIENTS_DIR), never the real one.
 """
 import base64
 import io
@@ -75,6 +75,11 @@ def name() -> str:
 
 def registry() -> list[dict]:
     return json.loads(designs.CLIENT_REGISTRY.read_text(encoding="utf-8"))["designs"]
+
+
+def disk(stored: str) -> Path:
+    """A client file the registry names (clients/<slug>/<name>), on disk in the test's own clients/ folder."""
+    return ROOT / designs.client_path(stored)
 
 
 def files_of(entry: dict) -> list[Path]:
@@ -169,8 +174,8 @@ def test_upload_svg_writes_files_and_pending_entry(env):
     assert e["file"] == f"{stem}.svg" and e["png"] == f"{stem}.png" and e["ref_png"] == f"{stem}_ref.png"
     assert e["original"] == f"{stem}-original.svg" and e["pdf_page"] is None
     for rel in (e["file"], e["png"], e["ref_png"], e["original"]):
-        assert (ROOT / rel).is_file()
-    assert (ROOT / e["original"]).read_bytes() == VECTOR_SVG
+        assert disk(rel).is_file() and disk(rel).is_relative_to(designs.CLIENTS_DIR)
+    assert disk(e["original"]).read_bytes() == VECTOR_SVG
     assert e["source_type"] == "svg" and e["raster"] is False and e["status"] == "pending"
     assert e["client"] == client and e["brand_name"] == client and e["client_slug"] == slug
     assert e["uploaded_by"] == "owner" and e["uploaded_at"] and e["confirmed_by"] is None
@@ -190,7 +195,7 @@ def test_svg_with_a_picture_is_raster(env):
     e = upload_svg(data=data)
     assert e["raster"] is True and e["source_type"] == "svg"
     assert e["file"] == e["png"] and e["file"].endswith(".png")
-    assert not (ROOT / e["png"]).with_suffix(".svg").exists()  # nothing a composite could take as a vector
+    assert not disk(e["png"]).with_suffix(".svg").exists()  # nothing a composite could take as a vector
     assert EMBEDDED_PICTURE in e["warnings"] and RASTER_WARNING in e["warnings"]
 
 
@@ -214,13 +219,13 @@ def test_upload_png_is_raster_with_ppi(env):
 def test_upload_pdf_vector_and_scanned(env):
     v = clients.upload(vector_pdf(), "logo.pdf", name(), "owner")
     assert v["source_type"] == "pdf" and v["raster"] is False and v["file"].endswith(".svg")
-    assert v["pdf_page"] == f"clients/{v['client_slug']}/{v['id']}_pdfpage.png" and (ROOT / v["pdf_page"]).is_file()
+    assert v["pdf_page"] == f"clients/{v['client_slug']}/{v['id']}_pdfpage.png" and disk(v["pdf_page"]).is_file()
     assert v["original"].endswith("-original.pdf") and RASTER_WARNING not in v["warnings"]
 
     s = clients.upload(scanned_pdf(), "scan.pdf", name(), "owner")
     assert s["source_type"] == "pdf" and s["raster"] is True
-    assert s["file"].endswith(".png") and s["file"] == s["png"] and (ROOT / s["pdf_page"]).is_file()
-    assert not (ROOT / s["png"]).with_suffix(".svg").exists()
+    assert s["file"].endswith(".png") and s["file"] == s["png"] and disk(s["pdf_page"]).is_file()
+    assert not disk(s["png"]).with_suffix(".svg").exists()
     assert RASTER_WARNING in s["warnings"]
 
 
@@ -329,7 +334,7 @@ def test_confirmed_design_is_frozen(env):
     """Review Focus 4: a confirmed logo never changes; a correction is a new upload with a new id."""
     first = upload_svg()
     clients.confirm(first["id"], "NORTHBANK", "owner")
-    file_bytes = (ROOT / first["file"]).read_bytes()
+    file_bytes = disk(first["file"]).read_bytes()
     with pytest.raises(AlreadyConfirmed) as err:
         clients.confirm(first["id"], "NORTHBANK COFFEE", "owner")
     assert str(err.value) == CONFIRMED and isinstance(err.value, ArtworkError)
@@ -345,7 +350,7 @@ def test_confirmed_design_is_frozen(env):
     clients.confirm(again["id"], "NORTHBANK COFFEE", "owner")
     kept = next(d for d in registry() if d["id"] == first["id"])
     assert kept["text"] == "NORTHBANK" and kept["confirmed_by"] == "owner"
-    assert (ROOT / first["file"]).read_bytes() == file_bytes
+    assert disk(first["file"]).read_bytes() == file_bytes
     assert designs.design_for(first["id"])["text"] == "NORTHBANK"
     assert designs.design_for(first["file"])["text"] == "NORTHBANK"
     assert designs.design_for(again["id"])["text"] == "NORTHBANK COFFEE"
@@ -409,7 +414,9 @@ def test_design_for_reads_both_registries(env):
     got = designs.design_for(e["id"])
     assert got["id"] == e["id"] and got["status"] == "confirmed" and designs.design_for(e["file"]) == got
     stem = f"clients/{e['client_slug']}/{e['id']}"
-    assert designs.rgba_png(e["file"]) == f"{stem}.png" and designs.ref_png(e["file"]) == f"{stem}_ref.png"
+    assert designs.rgba_png(e["file"]) == designs.client_path(f"{stem}.png")
+    assert designs.ref_png(e["file"]) == designs.client_path(f"{stem}_ref.png")
+    assert ROOT / designs.rgba_png(e["file"]) == designs.CLIENTS_DIR / e["client_slug"] / f"{e['id']}.png"
     assert designs.rgba_png("brand/designs/oakmere-athletic.svg") == "brand/designs/png/oakmere-athletic.png"
     assert designs.ref_png("brand/designs/oakmere-athletic.svg") == "brand/designs/png/oakmere-athletic_ref.png"
     ids = [d["id"] for d in designs.all_designs()]
@@ -611,3 +618,21 @@ def test_no_room_for_text_says_so(env, monkeypatch):
         "teammate to switch off a long rule.")
     assert registry()[0]["status"] == "pending"
     assert clients.confirm(e["id"], None, "owner")["has_text"] is False  # no text still confirms
+
+
+# --- final fix wave: the suite's own clients/ folder (M4) --------------------------------------
+
+def test_suite_writes_client_files_only_in_its_own_folder(env, monkeypatch):
+    """The conftest moves designs.CLIENTS_DIR to a temporary folder: an upload lands there, the registry still names
+    it clients/<slug>/<name>, and the real clients/ folder is never the one in use."""
+    real = designs.ROOT / designs.CLIENTS_FOLDER
+    assert designs.CLIENTS_DIR.resolve() != real.resolve()
+    e = upload_svg()
+    assert e["file"].startswith(f"clients/{e['client_slug']}/") and not (real / e["client_slug"]).exists()
+    assert files_of(e) and all(p.is_relative_to(designs.CLIENTS_DIR) for p in files_of(e))
+    assert designs.is_client(designs.client_path(e["file"])) and designs.is_client("clients/zz/x.png")
+
+    # in the studio itself CLIENTS_DIR is the repo's clients/ folder: a registry path is opened as it is written
+    monkeypatch.setattr(designs, "CLIENTS_DIR", real)
+    assert designs.client_path("clients/acme/client-acme-0000.png") == "clients/acme/client-acme-0000.png"
+    assert designs.client_path("brand/designs/png/oakmere-athletic.png") == "brand/designs/png/oakmere-athletic.png"

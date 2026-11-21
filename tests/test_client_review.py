@@ -1,7 +1,7 @@
 """Review and Library show client artwork (studio.library.client_logo, the raster flag, unmeasured logo words).
 
 The test_review_api env (fake brain, in-memory ledger, temporary database and specs folder): no paid calls. Client
-logos go in the conftest's isolated registry; their files under clients/zz-test-*, removed by client_folders.
+logos go in the conftest's isolated registry; their files under the conftest's temporary clients/ folder.
 """
 import uuid
 from contextlib import closing
@@ -18,7 +18,7 @@ from test_review_api import CAPTIONS, DECORATED, check, client, env, job, logo_r
 
 @pytest.fixture(autouse=True)
 def _client_files(client_folders):
-    """Every test here uploads client logos: their clients/zz-test-* folders are removed afterwards."""
+    """Every test here uploads client logos: their files go in the conftest's temporary clients/ folder."""
     yield
 
 

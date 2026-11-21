@@ -1,7 +1,7 @@
 """Studio client logo API: upload, confirm and list; PNG previews only; client logos as design options.
 
 Fake vision, fake brain, an in-memory ledger and a temporary database: no paid calls. The client registry is the
-conftest's temporary file; uploads write under clients/zz-test-*, removed by the client_folders fixture.
+conftest's temporary file; uploads write under the conftest's temporary clients/ folder, never the real one.
 """
 import json
 import shutil
@@ -433,6 +433,7 @@ def test_client_flow_leaves_git_status_unchanged(env, client, monkeypatch):
         assert r.status_code == 200, r.text
         assert any(e.get("event") == "rejected" for e in env.rows)
         assert _git_status() == before
+
     finally:
         for p in made:
             p.unlink(missing_ok=True)

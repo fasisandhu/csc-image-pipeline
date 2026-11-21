@@ -140,7 +140,8 @@ def client_slug(name: str) -> str:
 # --- upload -------------------------------------------------------------------------------------
 
 def _rel(path: Path) -> str:
-    return path.relative_to(designs.ROOT).as_posix()
+    """A client file as the registry names it, clients/<slug>/<name> (designs.client_path finds it on disk)."""
+    return f"{designs.CLIENTS_FOLDER}/{path.relative_to(designs.CLIENTS_DIR).as_posix()}"
 
 
 def _png(img: Image.Image) -> bytes:
@@ -310,7 +311,7 @@ def propose_text(design_id: str) -> str:
     if found.get("status") == "confirmed":
         raise AlreadyConfirmed(CONFIRMED)
     vision = GeminiVision()
-    image = designs.ROOT / found["ref_png"]
+    image = designs.ROOT / designs.client_path(found["ref_png"])
     res = ledger.logged_call(
         {"event": "vision", "purpose": "client_logo_text", "provider": vision.name, "model": vision.model,
          "tier": "qa", "image": found["ref_png"]},

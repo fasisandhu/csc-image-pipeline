@@ -33,6 +33,10 @@ $PY -m pipeline.router specs/<shot>.json ... --drafts 3  # plan and total estima
    The compiler attaches the anchor, cast sheet and artwork from the spec; `--layout` adds the picked draft.
 4. **QA next:** use the qa-and-repair skill on every final.
 
+## Client logos
+
+Client logos are only for client mockups. A spec with a client logo lives in `out/specs/` and its prompts in `out/prompts/` (both git-ignored): pass `out/specs/<shot>.json` wherever this skill says `specs/<shot>.json`. The client-artwork entries are in `clients/designs.json` (confirmed entries only). A raster logo is never `placeholder_then_composite`; it is rendered and verified, and if it fails twice the user asks the client for a vector file.
+
 ## Failures
 
 The commands never retry. After two failures in a run, stop and report the error text to the user. A 4xx error is a request or config problem: fix the cause, do not resend unchanged.

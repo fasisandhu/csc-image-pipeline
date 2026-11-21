@@ -5,14 +5,15 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from pipeline import finish, ledger
+from pipeline import artwork, clients, finish, ledger
 from pipeline.compile import load_json
 
+from .client_logos import PRODUCTION_NOTE
 from .worker import COLOUR_CORRECTIONS_PER_RENDER, DRAFTS
 
 DIR = Path(__file__).resolve().parent / "guide"
 # the only pages, in the order the guide lists them; nothing else is ever read from disk
-PAGES = ("start-here", "make-a-website-image", "review-and-approve", "read-the-checks", "rules")
+PAGES = ("start-here", "make-a-website-image", "use-a-clients-logo", "review-and-approve", "read-the-checks", "rules")
 
 
 def _num(x: float) -> str:
@@ -40,6 +41,11 @@ def values() -> dict[str, str]:
         "sketches.count": _num(DRAFTS),
         "export.web_sizes": _num(len(finish.WEBP_WIDTHS)),  # the web export's widths, as finish.export makes them
         "export.web_widths": _listed(finish.WEBP_WIDTHS),
+        # client logos: read at call time from the modules that enforce them, so the page follows any change
+        "clients.max_mb": _num(artwork.MAX_UPLOAD_BYTES // (1024 * 1024)),
+        "clients.min_ppi": _num(artwork.MIN_PPI),
+        "clients.name_max": _num(clients.NAME_MAX),
+        "clients.production_note": PRODUCTION_NOTE,  # shown word for word, as on every logo card
     }
 
 

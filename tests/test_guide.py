@@ -85,7 +85,8 @@ def static_text(name: str) -> str:
 
 
 def test_guide_pages_list():
-    assert guide.PAGES == ("start-here", "make-a-website-image", "review-and-approve", "read-the-checks", "rules")
+    assert guide.PAGES == ("start-here", "make-a-website-image", "use-a-clients-logo", "review-and-approve",
+                           "read-the-checks", "rules")
 
 
 def test_make_a_website_image_page_renders():
@@ -295,3 +296,69 @@ def test_each_pending_rule_asks_for_a_catalogue_check():
     pending = re.search(r'<template x-for="r in \$store\.studio\.pendingRules\(\)".*?</template>\s*</ul>', page, re.S)
     assert pending, "pending rules list missing"
     assert "Check every garment detail against our catalogue before switching on." in pending.group(0)
+
+
+# --- plan 4 task 8: the "Use a client's logo" page, its numbers, and the plugin skills -------------
+SKILLS = Path(__file__).resolve().parents[1] / "plugins" / "csc-studio" / "skills"
+
+
+def skill_text(name: str) -> str:
+    return (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_client_logo_page_renders():
+    from studio.client_logos import PRODUCTION_NOTE
+
+    page = guide.render("use-a-clients-logo")
+    assert "{{" not in page and "}}" not in page
+    assert "10 MB" in page and "150 pixels per inch" in page
+    assert PRODUCTION_NOTE in page  # word for word
+    for words in ("Client mockup", "Upload a logo", "Client name", "This logo has no text", "The preview matches the PDF",
+                  "Confirm logo", "Raster artwork", "Needs a person"):
+        assert f"**{words}**" in page, words  # the page's own words, in bold as the guide marks them
+        assert words in page_words(), words
+    assert "`clients`" in page and "git" in page
+    assert "A check that could not be measured counts as not passed." in page
+    assert "vector file" in page
+
+
+def test_client_logo_numbers_follow_the_constants(monkeypatch):
+    from pipeline import artwork, clients
+
+    monkeypatch.setattr(artwork, "MAX_UPLOAD_BYTES", 4 * 1024 * 1024)
+    monkeypatch.setattr(artwork, "MIN_PPI", 200)
+    monkeypatch.setattr(clients, "NAME_MAX", 33)
+    page = guide.render("use-a-clients-logo")
+    assert "4 MB" in page and "10 MB" not in page
+    assert "200 pixels per inch" in page and "150 pixels per inch" not in page
+    assert "up to 33 characters" in page
+    vals = guide.values()
+    assert (vals["clients.max_mb"], vals["clients.min_ppi"], vals["clients.name_max"]) == ("4", "200", "33")
+
+
+def test_checks_and_rules_pages_state_the_client_rules():
+    assert "A check that could not be measured counts as not passed." in guide.render("read-the-checks")
+    assert ("A client's raster logo (PNG or JPG) is never placed from the file: ask the client for a vector file."
+            in guide.render("rules"))
+
+
+def test_skills_state_the_client_rules():
+    finish_skill = skill_text("finish-and-export")
+    assert "out/export/<shot_id>/<image stem>/" in finish_skill
+    assert "does not enforce this yet" not in finish_skill
+    assert "after any `qa` run you record" in finish_skill  # F1: a newer qa without a logo check reads "not checked"
+    plan = skill_text("plan-shots")
+    assert "out/specs/" in plan and "out/prompts/" in plan and "clients/designs.json" in plan
+    gen = skill_text("generate-shots")
+    assert "out/specs/" in gen and "placeholder_then_composite" in gen
+    verify = skill_text("verify-logos")
+    assert "pipeline.clients" in verify and "never composited" in verify
+    assert "after any `qa` run you record" in verify
+
+
+def test_decoration_question_reads_for_client_mockups():
+    """F2: the decoration section names the client's own logo as well as the sample brands."""
+    doc = load_json("studio/questions/images.json")
+    sec = next(q for q in doc["sections"] if q["id"] == "decoration")
+    assert "client" in sec["hint"] and "client" in sec["tip"]
+    assert "sample" in sec["hint"]

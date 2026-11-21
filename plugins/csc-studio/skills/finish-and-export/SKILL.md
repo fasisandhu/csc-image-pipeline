@@ -26,7 +26,7 @@ Each writes a new file next to the source (`_cc`, `_bg`). QA the new file before
    - approved: `$PY -m pipeline.finish approve <image> --note "user: <their words>"`
    - rejected: `$PY -m pipeline.finish reject <image> --note "<their reason>"`
 
-A decorated image (a logo or design) may be approved or exported only if its logo passed verification (`pipeline.logo verify`, no reason codes) or it is a composite of the real artwork that no repair has redrawn since. Otherwise tell the user it cannot go out yet, and offer a logo repair or the composite. The command line does not enforce this yet; the CSC Studio Review tab does.
+A decorated image (a logo or design) may be approved or exported only if its logo passed verification (`pipeline.logo verify`, no reason codes) or it is a composite of the real artwork that no repair has redrawn since. Otherwise tell the user it cannot go out yet, and offer a logo repair or the composite (vector artwork only; a raster client logo needs a vector file from the client). `approve` and `export` refuse an uncleared logo ("did not pass its check"), as the CSC Studio Review tab does. Run `pipeline.logo verify` after any `qa` run you record; a newer recorded `qa` without a logo check makes the gate say not checked.
 
 A rejection note lands in `brand/prompt_rules.json` as a `pending` rule. You may draft it for the user:
 
@@ -44,7 +44,7 @@ $PY -m pipeline.finish export <image>          # site: WebP 1600/800/400 + alt t
 $PY -m pipeline.finish export <image> --pdf    # client mockup: adds a one-page approval PDF
 ```
 
-Output goes to `out/export/<shot_id>/`, with a JSON record holding the alt text and the caption ("AI model, concept render" for on-model shots, the concept-render line otherwise). Every AI image keeps its caption wherever it is used. Drafts are never exported.
+Output goes to `out/export/<shot_id>/<image stem>/`, with a JSON record holding the alt text and the caption ("AI model, concept render" for on-model shots, the concept-render line otherwise). Every AI image keeps its caption wherever it is used. Drafts are never exported.
 
 Exporting is local. Publishing, posting or sending files anywhere needs the user's explicit go-ahead each time.
 

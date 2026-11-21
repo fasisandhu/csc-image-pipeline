@@ -107,6 +107,7 @@
   const GUIDE_PAGES = [
     { id: 'start-here', title: 'Start here' },
     { id: 'make-a-website-image', title: 'Make a website image' },
+    { id: 'use-a-clients-logo', title: 'Use a client’s logo' },
     { id: 'review-and-approve', title: 'Review and approve' },
     { id: 'read-the-checks', title: 'Read the checks' },
     { id: 'rules', title: 'Rules' },

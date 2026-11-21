@@ -15,9 +15,9 @@ LIMITS = {"max_mb": MAX_MB, "min_ppi": MIN_PPI}
 
 
 def upload_tip() -> str:
-    return (f"Upload the client's logo as SVG, PDF or PNG, up to {MAX_MB} MB. We read its text for you to check. "
-            "A vector file (SVG or PDF) is best: a PNG can't be placed from the file if the image model gets it "
-            "wrong.")
+    return (f"Upload the client's logo as SVG, PDF, PNG or JPG, up to {MAX_MB} MB. We read its text for you to check. "
+            "A vector file (SVG or PDF) is best: a PNG or JPG can't be placed from the file if the image model gets "
+            "it wrong.")
 
 
 def public_logo(entry: dict) -> dict:

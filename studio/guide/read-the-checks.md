@@ -6,4 +6,5 @@ Here is what each check means. Studio runs these checks on every image it makes 
 - **Logo text:** Must read the same as the artwork. The comparison ignores case, spaces and punctuation.
 - **Logo size:** Within {{logo.size_low_pct}}% to {{logo.size_high_pct}}% of the size you chose.
 - **Stray text:** Any text that isn't in your design is flagged.
+- **Not measured:** A check that could not be measured counts as not passed.
 - **Fixes:** Up to {{limits.repairs_per_render}} repairs and {{limits.regenerations_per_shot}} remakes, then a person decides.

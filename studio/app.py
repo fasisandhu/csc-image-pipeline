@@ -1,9 +1,10 @@
-"""Local JSON API for the dashboard: questions, brief, preview with cost, and generation jobs.
-Also serves the builder page (/ and /static) and the output images it shows (/api/files).
+"""Local JSON API for the dashboard: questions, brief, preview with cost, generation jobs and client logos.
+Also serves the builder page (/ and /static), the output images it shows and client logos' PNG previews (/api/files).
 
 Served on 127.0.0.1 only (python -m studio). Endpoints are plain def: brain calls are synchronous
 and run their own event loop. Jobs are only queued here; studio.worker routes them again at spend
-time, so the pipeline keeps enforcing every budget rule.
+time, so the pipeline keeps enforcing every budget rule. The client logo upload is the one async endpoint: it parses
+its multipart body itself, after checking its size, and runs the intake and the text read in the thread pool.
 """
 from __future__ import annotations
 
@@ -16,20 +17,25 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from pipeline import clients, designs, finish, ledger, qa
 from pipeline import compile as compiler
-from pipeline import finish, ledger, qa
+from pipeline.artwork import MAX_UPLOAD_BYTES, TOO_BIG, ArtworkError
+from pipeline.clients import NAME_EMPTY, AlreadyConfirmed, UnknownLogo
 from pipeline.compile import ROOT, WORD_RANGE, CompileError, compile_spec, load_json
 from pipeline.providers import ProviderError
 from pipeline.specs import build_spec, find_anchor, load_recipes, longest_prompt_words
 
 from . import db, guide, library
 from .brain import BrainError, get_brain
+from .client_logos import LIMITS, PRODUCTION_NOTE, TEXT_NOTE, newest_first, public_logo, upload_tip
 from .identity import current_user
 from .notes import plain_warnings
 from .questions import custom_colour_problem, missing, resolve, valid_value
@@ -43,6 +49,17 @@ IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
 EXPORT_DIR = ROOT / "out" / "export"
 EXPORT_TYPES = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".pdf": "application/pdf"}
 DOWNLOADS = {".pdf"}  # served as an attachment, never shown inside the page
+# A client logo's only servable files: its PNG previews, clients/<slug>/<id>_ref.png and <id>_pdfpage.png. Never the
+# artwork itself, its PNG, the original upload or the registry (clients/designs.json).
+CLIENTS_FOLDER = "clients"
+CLIENT_SLUG = re.compile(r"[a-z0-9-]+")
+CLIENT_PREVIEW = re.compile(r"client-[a-z0-9-]+_(?:ref|pdfpage)\.png")
+UPLOAD_SLACK = 65_536  # bytes of a multipart body beyond the file: the boundaries, part headers and the client's name
+NO_LENGTH = "The upload didn't say how big the file is, so it was refused. Try again from the builder."
+BAD_LENGTH = "The upload's size can't be read, so it was refused. Try again from the builder."
+BAD_FORM = "Send one file and the client's name."
+NO_FILE = "Choose the client's logo file to upload."
+CLIENT_TEXT_MAX = 200  # characters a confirmation's text may carry; pipeline.clients keeps the logo text to 60
 MAX_JOBS = 100  # most jobs one list request returns
 NOTE_MAX = 1000  # characters in a verdict's note
 ANCHOR_FIRST = ("This colour has no approved reference packshot yet. "
@@ -198,6 +215,12 @@ class ExportIn(BaseModel):
     pdf: StrictBool = False
 
 
+class ConfirmLogoIn(BaseModel):
+    text: str = Field("", max_length=CLIENT_TEXT_MAX)
+    no_text: StrictBool = False  # "This logo has no text": the text is then ignored
+    preview_matches: StrictBool = False  # a PDF: the person checked the preview against its page 1
+
+
 # --- answers: only valid choices from the question set reach the pipeline --------------------
 def _type_ok(key: str, value) -> bool:
     """A scalar, or for colour only a custom {"name", "hex"} of strings."""
@@ -317,10 +340,12 @@ def public_job(job: dict) -> dict:
 def servable(path: str) -> Path | None:
     """The file at repo-relative `path` if the browser may have it, else None: a plain relative "/" path with no
     "..", that resolves to a file with an image suffix under out/drafts, out/finals or out/reject, or to a web
-    export (.webp, .png, .jpg) or approval PDF under out/export."""
+    export (.webp, .png, .jpg) or approval PDF under out/export; or a client logo's PNG preview (client_preview)."""
     if (not path or path.startswith("/") or any(ch in path for ch in "\\:\x00")
             or ".." in path.split("/")):
         return None
+    if path.split("/", 1)[0] == CLIENTS_FOLDER:
+        return client_preview(path)
     try:
         p = (ROOT / path).resolve()
         suffix = p.suffix.lower()
@@ -330,6 +355,22 @@ def servable(path: str) -> Path | None:
             allowed = p.is_relative_to(EXPORT_DIR.resolve()) and suffix in EXPORT_TYPES
         return p if allowed and p.is_file() else None
     except (OSError, ValueError):
+        return None
+
+
+def client_preview(path: str) -> Path | None:
+    """A client logo's PNG preview: exactly clients/<slug>/<name>, <name> being client-<...>_ref.png or
+    client-<...>_pdfpage.png in lower case, an existing file that resolves to that same name directly inside that
+    client's folder (no link elsewhere, no name Windows would tidy). Any other client file is None."""
+    parts = path.split("/")
+    if (len(parts) != 3 or parts[0] != CLIENTS_FOLDER or not CLIENT_SLUG.fullmatch(parts[1])
+            or not CLIENT_PREVIEW.fullmatch(parts[2])):
+        return None
+    try:
+        folder = designs.CLIENTS_DIR.resolve() / parts[1]
+        p = (designs.CLIENTS_DIR / parts[1] / parts[2]).resolve()
+        return p if p.parent == folder and p.name == parts[2] and p.is_file() else None
+    except (OSError, ValueError, RuntimeError):
         return None
 
 
@@ -355,6 +396,16 @@ def estimate(spec: dict, kind: str = "final", layout_refs: list[str] = ()) -> di
 @app.exception_handler(CompileError)
 async def _unprocessable(request, e: Exception):
     return JSONResponse({"error": public_text(str(e))}, 422)
+
+
+@app.exception_handler(ArtworkError)
+async def _artwork_refused(request, e: Exception):  # the intake's and the registry's plain words
+    return JSONResponse({"error": public_text(str(e))}, 409 if isinstance(e, AlreadyConfirmed) else 422)
+
+
+@app.exception_handler(UnknownLogo)
+async def _unknown_logo(request, e: Exception):
+    return JSONResponse({"error": public_text(str(e))}, 404)
 
 
 @app.exception_handler(BrainError)
@@ -403,10 +454,22 @@ def preview(body: AnswersIn):
     spec = build_spec(answers)
     c = compile_spec(spec)
     est = estimate(spec)
-    return {"shot_id": c.shot_id, "prompt": c.prompts["paragraph"],
-            "warnings": [public_text(w) for w in plain_warnings(c.warnings)],
+    warnings = [public_text(w) for w in plain_warnings(c.warnings)]
+    client_logo = client_design(answers)
+    if client_logo and (soft := clients.resolution_note(client_logo, answers["size_cm"])):
+        warnings.append(public_text(soft))
+    return {"shot_id": c.shot_id, "prompt": c.prompts["paragraph"], "warnings": warnings,
             **{k: est[k] for k in ("base_usd", "worst_usd", "action", "reason", "tier")},
-            "needs_anchor": needs_anchor(answers), "takes_sketch": takes_sketch(answers)}
+            "needs_anchor": needs_anchor(answers), "takes_sketch": takes_sketch(answers),
+            "production_note": PRODUCTION_NOTE if client_logo else None}
+
+
+def client_design(answers: dict) -> dict | None:
+    """The confirmed client logo a decorated shot uses, else None (a sample design, or no decoration)."""
+    design = answers.get("design") if answers.get("decoration") == "design" else None
+    if not isinstance(design, str) or not designs.is_client(design):
+        return None
+    return designs.design_for(design)
 
 
 @app.post("/api/jobs", status_code=201)
@@ -440,6 +503,65 @@ def create_job(body: JobIn, user: str = Depends(current_user)):
 def list_jobs(limit: int = 20, user: str = Depends(current_user)):
     with closing(db.connect()) as conn:
         return {"jobs": [public_job(j) for j in db.list_jobs(conn, user, max(1, min(limit, MAX_JOBS)))]}
+
+
+# --- client logos: upload, list and confirm ------------------------------------------------------
+@app.post("/api/clients/logos", status_code=201)
+async def upload_logo(request: Request, user: str = Depends(current_user)):
+    """A client's SVG, PDF, PNG or JPG (multipart `file`) and the client's name (`client`): a pending logo, its text
+    read once for the person to check (a failed read leaves the text to type, and the upload stands). The size is
+    checked from Content-Length before the body is parsed, then again on the bytes read."""
+    length = request.headers.get("content-length")
+    if length is None or "transfer-encoding" in request.headers:  # a chunked body has no size to check first
+        return JSONResponse({"error": NO_LENGTH}, 411)
+    if not re.fullmatch(r"[0-9]{1,12}", length):
+        return JSONResponse({"error": BAD_LENGTH}, 400)
+    if int(length) > MAX_UPLOAD_BYTES + UPLOAD_SLACK:
+        return JSONResponse({"error": TOO_BIG}, 413)
+    try:
+        form = await request.form(max_files=1, max_fields=1)
+    except StarletteHTTPException:  # too many files or fields, or a broken body
+        return JSONResponse({"error": BAD_FORM}, 400)
+    try:
+        upload, client = form.get("file"), form.get("client")
+        if not isinstance(upload, UploadFile):
+            return JSONResponse({"error": NO_FILE}, 422)
+        if not isinstance(client, str):
+            return JSONResponse({"error": NAME_EMPTY}, 422)
+        data = await upload.read(MAX_UPLOAD_BYTES + 1)
+        filename = upload.filename or ""
+    finally:
+        await form.close()
+    if len(data) > MAX_UPLOAD_BYTES:
+        return JSONResponse({"error": TOO_BIG}, 413)
+    logo = await run_in_threadpool(clients.upload, data, filename, client, user)
+    note = None
+    try:
+        await run_in_threadpool(clients.propose_text, logo["id"])  # one ledgered read, never retried
+    except (ProviderError, ledger.BudgetError):
+        note = TEXT_NOTE
+    except AlreadyConfirmed:  # confirmed while the read ran: nothing left to read
+        pass
+    except Exception as e:  # the upload stands; the person types the text
+        log.warning("client logo text read failed: %s", type(e).__name__)
+        note = TEXT_NOTE
+    return JSONResponse({"logo": public_logo(clients.entry(logo["id"])), "text_note": note}, 201)
+
+
+@app.get("/api/clients/logos")
+def list_logos():
+    """Every client logo, pending and confirmed, newest first, with the upload limits and words."""
+    entries = designs.client_designs(confirmed_only=False)
+    return {"logos": [public_logo(e) for e in newest_first(entries)], "limits": dict(LIMITS), "tip": upload_tip(),
+            "production": PRODUCTION_NOTE}
+
+
+@app.post("/api/clients/logos/{design_id}/confirm")
+def confirm_logo(design_id: str, body: ConfirmLogoIn, user: str = Depends(current_user)):
+    """Confirm what the logo says, or that it has none (no_text). A confirmed logo never changes (409): a correction
+    is a new upload with a new id."""
+    entry = clients.confirm(design_id, None if body.no_text else body.text, user, body.preview_matches)
+    return {"logo": public_logo(entry)}
 
 
 @app.get("/api/files/{path:path}")

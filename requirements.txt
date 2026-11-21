@@ -10,3 +10,5 @@ pymupdf==2.1
 claude-agent-sdk==0.2.182
 fastapi==0.163.0
 uvicorn==0.54.0
+# multipart uploads for client logos (studio/app.py: request.form)
+python-multipart==0.0.33

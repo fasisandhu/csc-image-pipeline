@@ -1,7 +1,8 @@
 """Question set for the dashboard image builder.
 
 studio/questions/<name>.json defines the sections; options, disabled states and limits
-are computed here from catalogue/ and brand/ so facts live in one place.
+are computed here from catalogue/ and brand/ so facts live in one place. Confirmed client logos (clients/, through
+pipeline.designs) join the design options, for client mockups only.
 """
 from __future__ import annotations
 
@@ -12,12 +13,14 @@ from pathlib import Path
 
 from pipeline.colour import hex_to_rgb, srgb_to_lab
 from pipeline.compile import ROOT, load_json
+from pipeline.designs import client_designs
 from pipeline.specs import load_recipes
 
 QDIR = Path(__file__).parent / "questions"
 HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}")
 NO_MAX = "max size not set yet"
 NEEDS_DESIGN = "a close-up needs a design"
+CLIENT_ONLY = "client logos are for client mockups only"  # a website sample keeps invented brands (CLAUDE.md)
 # A custom colour name becomes part of file names (short paths after a paid call) and of every prompt of the shot
 # (no prompt past 220 words): at most this many characters, and no more words than the longest palette name.
 MAX_COLOUR_NAME = 24
@@ -153,6 +156,14 @@ def _options(sec: dict, answers: dict, cats: dict, recipes: dict) -> list[Option
     if src == "designs":
         tone = _tone(answers["colour"]) if answers.get("colour") else None
         out = []
+        for d in client_designs():  # confirmed client logos first; only a client mockup may use one
+            sub = "client logo, raster artwork" if d.get("raster") else "client logo"
+            if answers.get("purpose") != "client":
+                out.append(Option(d["id"], d["client"], sub, True, CLIENT_ONLY))
+                continue
+            bad = tone is not None and d.get("for_garments") != tone
+            out.append(Option(d["id"], d["client"], sub, bad,
+                              f"made for {d.get('for_garments')} garments" if bad else ""))
         for d in load_json("brand/designs/designs.json")["designs"]:
             bad = tone is not None and d["for_garments"] != tone
             out.append(Option(d["id"], d["brand_name"], f"for {d['for_garments']} garments", bad,

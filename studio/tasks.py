@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from pipeline.compile import ROOT, load_json
+from pipeline.designs import CLIENT_ID_PREFIX
 
 from .brain import Brain, BrainError
 from .questions import missing, resolve, valid_value
@@ -45,7 +46,14 @@ def _finish(sid: str, value):
     return value
 
 
+def _client_logo(value) -> bool:
+    """A client logo's id: never listed to the brain (it holds the client's slug) and never taken from it. The person
+    clicks the client logo."""
+    return isinstance(value, str) and value.startswith(CLIENT_ID_PREFIX)
+
+
 def read_brief(text: str, brain: Brain, answers: dict | None = None, user: str = "owner") -> dict:
+    """The brief's answers. The brain sees only the option ids it may pick: never a client logo's."""
     answers = dict(answers or {})
     sections = resolve(answers)  # every section, hidden ones too: pre-filling is not display
     kinds = {s.id: s.kind for s in sections}
@@ -55,7 +63,7 @@ def read_brief(text: str, brain: Brain, answers: dict | None = None, user: str =
             lines.append(f"- {s.id}: a number of cm, only if the text states it (largest allowed {s.max:g})"
                          if s.max else f"- {s.id}: a number of cm, only if the text states it")
         else:
-            ids = [o.id for o in s.options if not o.disabled]
+            ids = [o.id for o in s.options if not o.disabled and not _client_logo(o.id)]
             if ids:
                 extra = " (or a custom colour word in colour_word)" if s.kind == "colour" else ""
                 lines.append(f"- {s.id}: one of {json.dumps(ids)}{extra}")
@@ -76,7 +84,7 @@ def read_brief(text: str, brain: Brain, answers: dict | None = None, user: str =
         if sid in answers or sid not in data:
             continue
         v = _prep(sid, kind, data[sid])
-        if v is not None and valid_value(sid, v, answers):
+        if v is not None and not _client_logo(v) and valid_value(sid, v, answers):
             cand[sid] = v
     # pass 2: against the merged answers (dependent values judged with the new catalogue/recipe),
     # repeated until nothing changes: a value may depend on one just dropped (as app.usable does)

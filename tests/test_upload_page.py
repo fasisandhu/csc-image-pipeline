@@ -49,3 +49,56 @@ def test_client_words_go_only_to_the_logo_routes():
     js = text("app.js")
     assert "storage.set('logos'" not in js and "storage.set(\"logos\"" not in js
     assert js.count("formData.append('client'") == 1
+
+
+# --- fix round 1 ---------------------------------------------------------------------------------------------------
+def _method(js: str, name: str) -> str:
+    """The body of a store method: from `name(` at the start of a line to the next method at the same indent."""
+    m = re.search(r"\n      (?:async )?" + name + r"\(.*?\n      \}", js, re.S)
+    assert m, name
+    return m.group(0)
+
+
+def test_client_tiles_say_which_upload_they_are():
+    """A re-upload is how a wrong text is corrected: each client tile names its confirmed text (or "no text") and its
+    upload time, from the logo list, so the old one can't be picked by mistake. The server's sub is the fallback."""
+    js = text("app.js")
+    body = _method(js, "clientSub")
+    for needle in ("this.logos.items", "has_text", "no text", "clockText(", "raster artwork", "o.sub"):
+        assert needle in body, needle
+    assert "this.clientSub(o)" in _method(js, "rowText")  # the summary row says the same
+
+
+def test_forms_show_the_pages_own_sentences():
+    """The browser's own validation bubbles would hide the store's plain sentences (noName, noFile, previewFirst,
+    textEmpty): both logo forms are novalidate."""
+    html = text("index.html")
+    for cls in ("up-form", "logo-card"):
+        tag = re.search(r'<form class="' + cls + r'"[^>]*>', html)
+        assert tag and " novalidate" in tag.group(0), cls
+
+
+def test_confirm_reply_belongs_to_its_card():
+    html, js = text("index.html"), text("app.js")
+    later = re.search(r'<button type="button" class="btn"[^>]*closeCard\(\)[^>]*>', html, re.S)
+    assert later and ':disabled="$store.studio.logos.confirming"' in later.group(0)
+    pending = re.search(r"<button type=\"button\" class=\"rj\" :id=\"'logo-finish-'[^>]*>", html, re.S)
+    assert pending and "$store.studio.logos.confirming" in pending.group(0)
+    body = _method(js, "confirmLogo")
+    after = body.split("await fetch(", 1)[1]  # once the reply is in: the card is touched only if it is still this one
+    assert "L.card !== id" in after
+    for line in after.splitlines():
+        if "L.cardMsg =" in line:
+            assert "if (L.card === id)" in line, line
+
+
+def test_use_logo_loads_fresh_options_and_keeps_a_newer_pick():
+    body = _method(text("app.js"), "useLogo")
+    assert "clearTimeout(questionsTimer)" in body and "questionsTimer = null" in body
+    assert "same(this.answers.design, designBefore)" in body
+
+
+def test_unticking_no_text_restores_what_was_typed():
+    js = text("app.js")
+    assert "e.typed" in _method(js, "setNoText") and "e.typed" in _method(js, "setLogoText")
+    assert "proposed_text" not in _method(js, "setNoText")

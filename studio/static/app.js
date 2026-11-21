@@ -896,10 +896,20 @@
       },
       subLine(s, o) {  // the small line under an option: why it is greyed, or its fact
         if (o.disabled) return o.reason;
+        if (String(o.id).startsWith('client-')) return '';  // its own line: clientSub
         return HIDE_SUB.has(s.id) ? '' : o.sub;
       },
-      clientSub(o) {  // a greyed client logo keeps its own line ("client logo, raster artwork") above the reason
-        return o.disabled && String(o.id).startsWith('client-') && o.sub ? o.sub : '';
+      // A client logo's line, greyed or not: which upload it is. A re-upload is how a wrong text is corrected, so two
+      // logos of one client say their confirmed text and upload time: "client logo · “KESTREL CO” · 14:05". Taken
+      // from the logo list (the logo route's own words, kept in this page only); the server's sub when it isn't there.
+      clientSub(o) {
+        if (!String(o.id).startsWith('client-')) return '';
+        const l = this.logos.items.find(x => x.id === o.id);
+        if (!l) return typeof o.sub === 'string' ? o.sub : '';
+        const what = l.has_text === false ? 'no text'
+          : typeof l.text === 'string' && l.text ? '“' + l.text + '”' : '';
+        return ['client logo' + (l.raster ? ', raster artwork' : ''), what, clockText(l.uploaded_at)]
+          .filter(Boolean).join(' · ');
       },
 
       // colour: palette swatches plus a custom name and hex
@@ -1110,7 +1120,8 @@
         if (s.kind === 'colour' && v && typeof v === 'object') return v.name + ' \u00b7 ' + String(v.hex).toUpperCase();
         const t = capital(this.optionLabel(s, v));
         const o = t && this.view(s) === 'design' ? s.options.find(x => x.id === String(v)) : null;
-        return o && o.sub ? t + ' \u00b7 ' + o.sub : t;
+        const sub = o ? this.clientSub(o) || o.sub : '';  // a client logo: which upload it is
+        return sub ? t + ' \u00b7 ' + sub : t;
       },
       missingSections() { return this.sections.filter(s => s.visible && this.missing.includes(s.id)); },
       editSection(id) {  // open a section (folded or not), scroll to it and put the keyboard on its choice
@@ -2310,7 +2321,8 @@
       openCard(l) {
         const L = this.logos;
         if (!L.edits[l.id]) {
-          L.edits[l.id] = { text: String(l.proposed_text || '').slice(0, LOGO_TEXT_MAX), noText: false, matches: false };
+          const text = String(l.proposed_text || '').slice(0, LOGO_TEXT_MAX);
+          L.edits[l.id] = { text, typed: text, noText: false, matches: false };  // typed: what the box last held
         }
         Object.assign(L, { card: l.id, cardMsg: '' });
         window.Alpine.nextTick(() => {
@@ -2328,17 +2340,19 @@
           if (b) b.focus();
         });
       },
-      logoEdit(l) { return this.logos.edits[l.id] || { text: '', noText: false, matches: false }; },
+      logoEdit(l) { return this.logos.edits[l.id] || { text: '', typed: '', noText: false, matches: false }; },
       setLogoText(l, v) {
         const e = this.logos.edits[l.id];
-        if (e) e.text = String(v).slice(0, LOGO_TEXT_MAX);
+        if (e) e.text = e.typed = String(v).slice(0, LOGO_TEXT_MAX);
         this.logos.cardMsg = '';
       },
-      setNoText(l, on) {  // "This logo has no text" empties and locks the box, so the two never disagree
+      // "This logo has no text" empties and locks the box, so the two never disagree; unticking it gives back what
+      // the box last held (the person's own edit, else the proposed text)
+      setNoText(l, on) {
         const e = this.logos.edits[l.id];
         if (!e) return;
         e.noText = !!on;
-        e.text = on ? '' : String(l.proposed_text || '').slice(0, LOGO_TEXT_MAX);
+        e.text = on ? '' : String(e.typed || '');
         this.logos.cardMsg = '';
       },
       setMatches(l, on) {
@@ -2361,9 +2375,12 @@
         return l.raster && l.sharp_up_to_cm !== null && Number.isFinite(cm) && cm > 0 ? 'Sharp up to about ' + cm + ' cm wide' : '';
       },
       productionText(l) { return typeof l.production === 'string' && l.production ? l.production : this.logos.production; },
-      async confirmLogo(l) {  // POST its confirm; then the new design option is picked in the design section
-        const L = this.logos, e = this.logoEdit(l);
+      // POST its confirm; then the new design option is picked in the design section. The reply is about this card
+      // only: card and cardMsg are touched only while it is still the card shown (Later and the list are locked meanwhile)
+      async confirmLogo(l) {
+        const L = this.logos, e = this.logoEdit(l), id = l.id;
         if (L.confirming) return null;
+        const designBefore = this.answers.design;  // a design picked while this runs is the person's: kept
         const text = e.noText ? '' : e.text.trim();
         if (l.needs_preview_check && !e.matches) { L.cardMsg = LOGO_NOTES.previewFirst; return null; }
         if (!e.noText && !text) { L.cardMsg = LOGO_NOTES.textEmpty; return null; }
@@ -2375,39 +2392,54 @@
                             post({ text, no_text: !!e.noText, preview_matches: !!e.matches }));
           data = plainObject(await res.json().catch(() => null));
         } catch (err) {
-          L.cardMsg = LOGO_NOTES.unreachable;
+          if (L.card === id) L.cardMsg = LOGO_NOTES.unreachable;
           return null;
         } finally {
           L.confirming = false;
         }
         const logo = plainObject(data.logo);
-        if (res.ok && logo.id === l.id) {
+        if (res.ok && logo.id === id) {
           this.putLogo(logo);
-          delete L.edits[l.id];
-          delete L.notes[l.id];
+          delete L.edits[id];
+          delete L.notes[id];
+          if (L.card !== id) {  // another card is open now: the options are read again, nothing else moves
+            L.note = { text: LOGO_NOTES.listed, err: false };
+            this.loadQuestions();
+            return logo;
+          }
           L.card = null;
-          await this.useLogo(logo);
+          await this.useLogo(logo, designBefore);
           return logo;
         }
         const said = typeof data.error === 'string' && data.error.trim() ? data.error : '';
         // a 422 without the server's words is the route's own length limit: never its raw details
         const text422 = res.status === 422 && !said ? LOGO_NOTES.textLong : '';
         if (res.status === 409 || res.status === 404) {  // confirmed by someone else meanwhile, or gone
-          Object.assign(L, { card: null, cardMsg: '', note: { text: said || LOGO_NOTES.confirmRefused, err: true } });
+          L.note = { text: said || LOGO_NOTES.confirmRefused, err: true };
           this.loadLogos();
           this.loadQuestions();
+          if (L.card !== id) return null;
+          Object.assign(L, { card: null, cardMsg: '' });
           window.Alpine.nextTick(() => { const b = document.getElementById('upload-logo'); if (b) b.focus(); });
           return null;
         }
-        L.cardMsg = text422 || said || LOGO_NOTES.confirmRefused;
+        if (L.card === id) L.cardMsg = text422 || said || LOGO_NOTES.confirmRefused;
         return null;
       },
-      async useLogo(logo) {  // the options again (the new logo among them), then it is picked if these choices allow it
+      // The options read again now (a debounced reload waiting would leave the new logo out), then it is picked if
+      // these choices allow it and the person has not picked another design since Confirm was pressed
+      async useLogo(logo, designBefore) {
         const L = this.logos;
+        clearTimeout(questionsTimer);
+        questionsTimer = null;
         await this.loadQuestions();
         const s = this.sections.find(x => x.id === 'design' && x.visible);
         const o = s ? s.options.find(x => x.id === logo.id) : null;
         L.open = false;
+        if (!same(this.answers.design, designBefore)) {  // their own pick stands
+          L.note = { text: LOGO_NOTES.listed, err: false };
+          return;
+        }
         if (o && !o.disabled) {
           this.pick(s, o);
           L.note = { text: LOGO_NOTES.picked + String(logo.client || '') + '.', err: false };

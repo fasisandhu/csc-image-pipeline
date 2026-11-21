@@ -222,7 +222,7 @@
                     <div class="upload-panel" id="upload-panel" role="region" aria-labelledby="upload-title"
                          x-show="$store.studio.logos.open">
                       <h5 class="up-title" id="upload-title">Upload the client&rsquo;s logo</h5>
-                      <form class="up-form" @submit.prevent="$store.studio.uploadLogo()" :aria-busy="String($store.studio.logos.busy)">
+                      <form class="up-form" novalidate @submit.prevent="$store.studio.uploadLogo()" :aria-busy="String($store.studio.logos.busy)">
                         <label>Client name
                           <input type="text" id="logo-client" maxlength="40" autocomplete="off" required
                                  placeholder="As the client writes it" :disabled="$store.studio.logos.busy"
@@ -247,7 +247,7 @@
                         <ul class="recent up-pending" aria-labelledby="up-pending-title">
                           <template x-for="l in $store.studio.pendingLogos()" :key="l.id">
                             <li><button type="button" class="rj" :id="'logo-finish-' + l.id" :class="{cur: $store.studio.isCard(l)}"
-                                        :aria-current="$store.studio.isCard(l) ? 'true' : null" @click="$store.studio.openCard(l)">
+                                        :disabled="$store.studio.logos.confirming" :aria-current="$store.studio.isCard(l) ? 'true' : null" @click="$store.studio.openCard(l)">
                               <span class="rj-th checker">
                                 <template x-for="f in $store.studio.logoPreview(l)" :key="f"><img x-bind="$store.studio.imgSrc(f)" alt=""></template>
                               </span>
@@ -261,7 +261,7 @@
 
                       <!-- the logo card -->
                       <template x-for="l in $store.studio.logoCards()" :key="l.id">
-                        <form class="logo-card" aria-labelledby="logo-card-title" @submit.prevent="$store.studio.confirmLogo(l)">
+                        <form class="logo-card" novalidate aria-labelledby="logo-card-title" @submit.prevent="$store.studio.confirmLogo(l)">
                           <div class="lc-head">
                             <h5 id="logo-card-title" tabindex="-1" x-text="'Check the logo for ' + l.client"></h5>
                             <span class="small" x-text="$store.studio.logoMeta(l)"></span>
@@ -320,7 +320,8 @@
                           <div class="pair lc-btns">
                             <button type="submit" class="btn pri" :disabled="$store.studio.logos.confirming"
                                     x-text="$store.studio.logos.confirming ? 'Confirming…' : 'Confirm logo'"></button>
-                            <button type="button" class="btn" @click="$store.studio.closeCard()">Later</button>
+                            <button type="button" class="btn" :disabled="$store.studio.logos.confirming"
+                                    @click="$store.studio.closeCard()">Later</button>
                           </div>
                           <p class="rv-msg err" role="status" aria-live="polite" x-text="$store.studio.logos.cardMsg"></p>
                         </form>

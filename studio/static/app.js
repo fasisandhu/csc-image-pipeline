@@ -891,6 +891,7 @@
       },
       pick(s, o) {
         if (o.disabled) return;
+        this.logos.note = { text: '', err: false };  // the last Confirm's note spoke for the choices at that time
         this.touch(s.id);
         if (s.kind === 'colour') Object.assign(this.builder.custom, { open: false, hint: '' });
         this.setAnswer(s.id, NUMERIC.has(s.id) ? Number(o.id) : o.id);

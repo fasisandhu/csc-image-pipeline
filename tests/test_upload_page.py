@@ -102,3 +102,14 @@ def test_unticking_no_text_restores_what_was_typed():
     js = text("app.js")
     assert "e.typed" in _method(js, "setNoText") and "e.typed" in _method(js, "setLogoText")
     assert "proposed_text" not in _method(js, "setNoText")
+
+
+def test_a_new_choice_clears_the_last_confirm_note():
+    """Live demo: "Confirmed, but it can't be used with these choices" stayed under the tiles after the person changed
+    the colour and picked that very logo. The note speaks for the choices at Confirm time, so any pick clears it
+    (useLogo sets its own note after its pick)."""
+    js = text("app.js")
+    pick = re.search(r"\n      pick\(s, o\) \{(.*?)\n      \},", js, re.S).group(1)
+    assert "this.logos.note = { text: '', err: false };" in pick
+    use = re.search(r"async useLogo\(logo, designBefore\) \{(.*?)\n      \},", js, re.S).group(1)
+    assert use.index("this.pick(s, o);") < use.index("L.note = { text: LOGO_NOTES.picked")

@@ -725,3 +725,39 @@ def test_live_text_logo_is_never_composited(env, monkeypatch, tmp_path):
         decided = Worker(db.connect)._decide(conn, step, db.get_job(conn, jid), r)
         assert decided == ("needs_person", logo.LIVE_TEXT_NEVER_PLACED, None)
         assert [s["id"] for s in db.steps_for(conn, jid)] == [step["id"]]
+
+
+# --- final fix wave: a removed background is never an ink (M5) ---------------------------------
+
+CREAM, NAVY = (0xED, 0xE6, 0xD6), (0x1F, 0x2A, 0x44)
+
+
+def ring_on_navy(centre=NAVY) -> bytes:
+    """An opaque PNG: a cream ring on navy, its enclosed centre navy too (background removal only clears what touches
+    the edges, so the centre stays opaque)."""
+    img = Image.new("RGB", (300, 300), NAVY)
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((40, 40, 260, 260), fill=CREAM)
+    draw.ellipse((90, 90, 210, 210), fill=centre)
+    return encoded(img)
+
+
+def test_removed_background_colour_is_never_an_ink(env):
+    rgba, notes = artwork.clean_raster(ring_on_navy())
+    assert artwork.BG_REMOVED in notes
+    assert np.asarray(rgba)[rgba.height // 2, rgba.width // 2, 3] == 255  # the enclosed centre is still opaque
+    assert artwork.ink_profile(rgba) == (["#EDE6D6"], "dark")  # only cream: the navy centre is the background
+
+    near = (NAVY[0] + 6, NAVY[1] - 5, NAVY[2] + 4)  # within CORNER_TOLERANCE per channel: still the background
+    assert artwork.ink_colours(artwork.clean_raster(ring_on_navy(near))[0]) == ["#EDE6D6"]
+    other = (0x8B, 0x1E, 0x2D)  # a real second ink in the centre is kept
+    assert sorted(artwork.ink_colours(artwork.clean_raster(ring_on_navy(other))[0])) == ["#8B1E2D", "#EDE6D6"]
+
+    e = clients.upload(ring_on_navy(), "logo.png", name(), "owner")  # the registry keeps cream only
+    assert e["colours"] == ["#EDE6D6"] and e["for_garments"] == "dark"
+
+    transparent = Image.new("RGBA", (300, 300), (0, 0, 0, 0))  # no background removed: every ink counts
+    draw = ImageDraw.Draw(transparent)
+    draw.ellipse((40, 40, 260, 260), fill=CREAM + (255,))
+    draw.ellipse((90, 90, 210, 210), fill=NAVY + (255,))
+    assert sorted(artwork.ink_colours(artwork.clean_raster(encoded(transparent))[0])) == ["#1F2A44", "#EDE6D6"]

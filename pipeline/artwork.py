@@ -40,11 +40,15 @@ from ._intake import (  # noqa: F401  (re-exported: callers import intake names 
     RASTER_WIDTH, SOLID_ALPHA, TOO_BIG, TOO_MANY_PIXELS, WRONG_TYPE, ArtworkError, clean_svg, open_image, png_pixels,
     svg_has_picture,
 )
-from .colour import de2000, rgb_to_hex, srgb_to_lab
+from .colour import de2000, hex_to_rgb, rgb_to_hex, srgb_to_lab
 
 RENDER_BOX = (RASTER_WIDTH, 4 * RASTER_WIDTH)  # resvg fits the art inside 1200 x 4800 (at most 5.76 MP)
 RENDER_TIMEOUT_S = 60
 PDF_TIMEOUT_S = 30
+# remove_background records the colour it cleared in the image's info under this key; ink_profile drops any ink this
+# close to it (an enclosed counter, the inside of an "O", keeps the background colour but is no ink: final review M5)
+REMOVED_BACKGROUND = "csc_removed_background"
+BACKGROUND_INK_DE = 8.0  # ΔE2000; or within CORNER_TOLERANCE on every channel
 CHILD_MEMORY_MB = 1024  # each child's committed-memory cap: ordinary work peaks far below (see the task report)
 REPLY_SLACK_BYTES = 16 * 1024 * 1024  # room in a child's reply for the preview PNG and the header
 
@@ -351,6 +355,7 @@ def remove_background(rgba: Image.Image) -> Image.Image | None:
         band[on_ring] = np.minimum(band[on_ring], faded)
     cleared = rgba.copy()
     cleared.putalpha(Image.fromarray(alpha))
+    cleared.info[REMOVED_BACKGROUND] = tuple(float(c) for c in background)  # kept by crop: ink_profile reads it
     return cleared
 
 
@@ -470,14 +475,25 @@ def _ink_clusters(rgba: Image.Image) -> list[tuple[str, float, float]]:
 @_memory_guard
 def ink_profile(rgba: Image.Image) -> tuple[list[str], str]:
     """(colours, tone) in one pass. Colours: hex of each solid ink (median of its cluster), largest share first;
-    inks under MIN_SHARE are dropped. Tone, "dark" or "light": the garment tone the ink suits. Light ink
+    inks under MIN_SHARE are dropped, and so is any ink close to a background remove_background cleared (an enclosed
+    counter left opaque in the background colour). Tone, "dark" or "light": the garment tone the ink suits. Light ink
     (share-weighted mean L* >= 50) suits dark; no visible ink at all gives "light"."""
     inks = _ink_clusters(rgba)
+    background = rgba.info.get(REMOVED_BACKGROUND)
+    if background is not None:
+        inks = [ink for ink in inks if not _is_background(ink[0], background)]
     colours = [hex_ for hex_, _, _ in inks]
     if not inks:
         return colours, "light"
     mean_l = sum(share * l for _, share, l in inks) / sum(share for _, share, _ in inks)
     return colours, "dark" if mean_l >= 50 else "light"
+
+
+def _is_background(hex_: str, background) -> bool:
+    """An ink this close to the removed background colour is leftover background, not ink."""
+    rgb, bg = np.array(hex_to_rgb(hex_), float), np.array(background, float)
+    return bool((np.abs(rgb - bg) <= CORNER_TOLERANCE).all()
+                or de2000(srgb_to_lab(rgb), srgb_to_lab(bg)) <= BACKGROUND_INK_DE)
 
 
 def ink_colours(rgba: Image.Image) -> list[str]:

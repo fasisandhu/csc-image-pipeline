@@ -70,8 +70,8 @@ LIMITS_USED = "The automatic repairs and new images for this shot are used up; p
 COLOUR_STUCK = "The colour was corrected twice and still does not match; please look."
 COMPOSITE_FAULT = "The real logo was placed on the reference packshot, but the result still fails a check; please look."
 DECIDED = "already decided by a person; not run"
-NEEDS_VECTOR = ("This client logo is raster artwork (a PNG or JPG), so it cannot be placed from the file. "
-                "Ask the client for a vector file (SVG or PDF).")
+NEEDS_VECTOR = ("This client logo is raster artwork (a PNG or JPG, or a file with a picture inside), so it cannot "
+                "be placed from the file. Ask the client for a vector file (SVG or PDF).")
 FINALS_DIR = ROOT / "out" / "finals"
 FRONT_PLACEMENTS = ("left chest", "centre chest")  # what the front reference packshot can carry
 log = logging.getLogger("studio.worker")

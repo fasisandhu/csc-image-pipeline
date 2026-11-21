@@ -52,6 +52,8 @@ TEXT_LONG = f"Keep the logo text to {TEXT_CHARS_MAX} characters."
 TEXT_WORDS = "This text would make some prompts too long; keep it to {n} words or fewer."
 TEXT_UNCHECKABLE = ("The check can't read any letters or numbers in this text; "
                     "tick “This logo has no text” instead.")
+TEXT_NO_ROOM = ("The active prompt rules leave no room for logo text right now. Tick “This logo has no text”, "
+                "or ask a teammate to switch off a long rule.")
 CONFIRMED = "This logo is already confirmed. Upload the file again to change it."
 PREVIEW_FIRST = "Check that the preview matches the PDF first."
 NOT_FOUND = "This logo isn't in the list. Upload it again."
@@ -338,7 +340,8 @@ def confirm(design_id: str, text: str | None, by: str, preview_matches: bool = F
 
     Refused: a confirmed logo (AlreadyConfirmed); a PDF whose preview nobody checked (PREVIEW_FIRST); an empty text
     (TEXT_EMPTY); over TEXT_CHARS_MAX characters (TEXT_LONG); a text with nothing the check can read
-    (TEXT_UNCHECKABLE); more words than min(TEXT_WORDS_MAX, text_room()) (TEXT_WORDS). Spaces are tidied."""
+    (TEXT_UNCHECKABLE); no room at all under the active rules (TEXT_NO_ROOM); more words than
+    min(TEXT_WORDS_MAX, text_room()) (TEXT_WORDS). Spaces are tidied."""
     found = entry(design_id)
     if found.get("status") == "confirmed":
         raise AlreadyConfirmed(CONFIRMED)
@@ -353,7 +356,10 @@ def confirm(design_id: str, text: str | None, by: str, preview_matches: bool = F
             raise ArtworkError(TEXT_LONG)
         if not normalise_text(clean):
             raise ArtworkError(TEXT_UNCHECKABLE)
-        limit = max(0, min(TEXT_WORDS_MAX, text_room()))
+        room = text_room()
+        if room < 1:
+            raise ArtworkError(TEXT_NO_ROOM)
+        limit = min(TEXT_WORDS_MAX, room)
         if len(clean.split()) > limit:
             raise ArtworkError(TEXT_WORDS.format(n=limit))
     when = ledger.now().isoformat(timespec="seconds")

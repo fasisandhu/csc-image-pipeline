@@ -26,7 +26,7 @@ from PIL import Image
 from . import artwork, ledger
 from .colour import de2000, hex_to_rgb, lab_to_srgb, robust_median_lab, srgb_to_lab
 from .compile import is_missing, load_json
-from .designs import design_for, is_raster, rgba_png
+from .designs import design_for, is_client, is_raster, rgba_png
 
 ROOT = ledger.ROOT
 PNG_DIR = ROOT / "brand" / "designs" / "png"
@@ -41,6 +41,10 @@ NOT_PASSED = "The logo on this image did not pass its check."
 # composites only from the real vector file. composite refuses it, and a composite of it never clears the gate.
 RASTER_NEVER_PLACED = ("This logo is raster artwork; it is never placed from the file. "
                        "Ask the client for a vector file (SVG or PDF).")
+# A client logo is placed or cleared only once a person confirmed it (designs.design_for finds it).
+NOT_CONFIRMED = "This client logo isn't confirmed yet; confirm its text first."
+# Trade and copyright marks are never part of a logo's text: removed before folding (NFKD would make ™ read "TM").
+MARKS = re.compile("[™℠®©]")  # ™ ℠ ® ©
 
 
 class LogoError(ValueError):
@@ -73,9 +77,9 @@ def _chest_cm(spec: dict) -> float | None:
 # --- verification -------------------------------------------------------------------------
 
 def normalise_text(text: str) -> str:
-    """Letters A-Z and digits only, upper case, accents folded first ("Café" reads as "CAFE"): case, spaces and
-    punctuation never fail a text check."""
-    folded = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    """Letters A-Z and digits only, upper case, accents folded first ("Café" reads as "CAFE", full-width letters as
+    plain ones): case, spaces, punctuation and the marks ™ ℠ ® © never fail a text check."""
+    folded = "".join(c for c in unicodedata.normalize("NFKD", MARKS.sub("", text)) if not unicodedata.combining(c))
     return re.sub(r"[^A-Z0-9]", "", folded.upper())
 
 
@@ -211,10 +215,24 @@ def made_from_composite(entry: dict | None) -> bool:
     return composite_of(entry) is not None
 
 
-def _raster_composite(composite_entry: dict, rendered: list[dict]) -> bool:
-    """Whether a composite placed raster artwork, or was made for a shot whose design is raster: neither clears."""
+def placement_refusal(artwork: str) -> str | None:
+    """Why this artwork may never be placed from its file (RASTER_NEVER_PLACED, NOT_CONFIRMED), or None."""
+    if is_raster(artwork):
+        return RASTER_NEVER_PLACED
+    if is_client(artwork) and design_for(artwork) is None:
+        return NOT_CONFIRMED
+    return None
+
+
+def _composite_refusal(composite_entry: dict, rendered: list[dict]) -> str | None:
+    """Why a composite can't clear: the artwork it placed, or the shot's rendered design, is raster or an unconfirmed
+    client logo. None when it clears."""
     placed = (composite_entry.get("composite") or {}).get("artwork")
-    return bool(placed and is_raster(placed)) or any(is_raster(d.get("artwork") or "") for d in rendered)
+    for artwork in ([placed] if placed else []) + [d.get("artwork") or "" for d in rendered]:
+        reason = placement_refusal(artwork)
+        if reason:
+            return reason
+    return None
 
 
 def _newest_check(image: str | Path) -> dict | None:
@@ -232,9 +250,9 @@ def _newest_check(image: str | Path) -> dict | None:
 
 def gate(image: str | Path, spec: dict) -> str | None:
     """None when the image's logo may be approved or exported, else the reason (NOT_LOGGED, NOT_CHECKED, NOT_PASSED,
-    RASTER_NEVER_PLACED). CLAUDE.md: every logo either passes verification or is composited from the real vector
-    file. A shot with no design the model renders has nothing to clear; a composite of the real vector artwork
-    clears, and one of raster artwork never does; anything else needs its newest check to have found every rendered
+    RASTER_NEVER_PLACED, NOT_CONFIRMED). CLAUDE.md: every logo either passes verification or is composited from the
+    real vector file. A shot with no design the model renders has nothing to clear; a composite of the real vector
+    artwork clears, and one of raster artwork or of an unconfirmed client logo never does; anything else needs its newest check to have found every rendered
     design with no reason code and with its size and ink measured (a check from before verify failed an unmeasured
     part can show no code). Wrap several calls in ledger.snapshot()."""
     rendered = rendered_decorations(spec)
@@ -245,7 +263,7 @@ def gate(image: str | Path, spec: dict) -> str | None:
         return NOT_LOGGED
     placed = composite_of(entry)
     if placed is not None:
-        return RASTER_NEVER_PLACED if _raster_composite(placed, rendered) else None
+        return _composite_refusal(placed, rendered)
     check = _newest_check(image)
     if check is None:
         return NOT_CHECKED
@@ -341,11 +359,12 @@ def composite(image: Path, artwork: str, placement: str, size_cm: float, preset:
               geometry: dict | None = None) -> tuple[np.ndarray, dict]:
     """Place the real artwork on the garment: scale from size_cm, follow folds with a displacement
     map from the fabric, carry the fabric's light and texture, then apply the decoration finish.
-    Raster artwork is refused (LogoError) before anything is read or spent: it is never placed from the file."""
+    Raster artwork and an unconfirmed client logo are refused (LogoError) before anything is read or spent."""
     from .qa import load_rgb
 
-    if is_raster(artwork):
-        raise LogoError(RASTER_NEVER_PLACED)
+    refusal = placement_refusal(artwork)
+    if refusal:
+        raise LogoError(refusal)
     p = PRESETS[preset]
     rgb = load_rgb(image).astype(np.float32)
     H, W = rgb.shape[:2]

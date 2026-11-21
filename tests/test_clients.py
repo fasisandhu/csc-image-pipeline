@@ -544,3 +544,70 @@ def test_cli_read_failure_still_uploads(env, monkeypatch, tmp_path, capsys):
     path.write_bytes(VECTOR_SVG)
     assert clients.main(["upload", str(path), "--client", name()]) == 0
     assert len(registry()) == 1 and "couldn't read" in capsys.readouterr().out.lower()
+
+
+# --- fix round 1 -------------------------------------------------------------------------------
+
+def test_pending_client_logo_is_never_composited(env):
+    """A pending logo has no confirmed record: composite refuses it before any work, and a ledgered composite of it
+    never clears the gate (nor does one made for a shot whose design is pending)."""
+    e = upload_svg()
+    for art in (e["id"], e["file"]):
+        with pytest.raises(logo.LogoError) as err:
+            logo.composite(ROOT / "out" / "finals" / "zz-test-none.jpg", art, "left chest", 9, "print")
+        assert str(err.value) == logo.NOT_CONFIRMED == "This client logo isn't confirmed yet; confirm its text first."
+    assert FakeVision.made == 0 and not [r for r in env if r.get("event") == "vision"]
+
+    confirmed = upload_svg()
+    clients.confirm(confirmed["id"], None, "owner")
+    spec = build_spec({**PLAIN, "decoration": "design", "design": confirmed["id"], "technique": "screen print",
+                       "placement": "left chest", "size_cm": 9})
+    render = f"out/finals/zz-test-{uuid.uuid4().hex[:6]}_final.jpg"
+    env.append({"ts": ledger.now().isoformat(), "status": "ok", "shot_id": spec["shot"]["shot_id"],
+                "phase": "final", "provider": "gemini", "file": render, "cost_usd": 0.134})
+
+    def composite_row(artwork: str) -> str:
+        comp = f"out/finals/zz-test-{uuid.uuid4().hex[:6]}_final_logo-s1.jpg"
+        env.append({"ts": ledger.now().isoformat(), "status": "ok", "shot_id": spec["shot"]["shot_id"],
+                    "provider": "local", "phase": "finish", "op": "composite", "file": comp, "source": render,
+                    "root": comp, "cost_usd": 0.0, "composite": {"artwork": artwork}})
+        return comp
+    assert logo.gate(ROOT / composite_row(confirmed["file"]), spec) is None
+    assert logo.gate(ROOT / composite_row(e["file"]), spec) == logo.NOT_CONFIRMED  # pending artwork placed
+    pending_spec = json.loads(json.dumps(spec))
+    pending_spec["shot"]["decoration"][0]["artwork"] = e["file"]
+    assert logo.gate(ROOT / composite_row(confirmed["file"]), pending_spec) == logo.NOT_CONFIRMED
+
+
+def test_trademark_marks_never_count_in_text_checks(monkeypatch):
+    from pipeline import qa
+    for read, expected in (("ACME™", "ACME"), ("ACME", "ACME™"), ("ACME®", "ACME"), ("© ACME ℠", "ACME")):
+        assert logo.normalise_text(read) == logo.normalise_text(expected) == "ACME"
+    assert logo.normalise_text("Café") == "CAFE" and logo.normalise_text("ＡＣＭＥ １") == "ACME1"
+
+    rows: list = []
+    monkeypatch.setattr(ledger, "entries", lambda: rows)
+    monkeypatch.setattr(ledger, "record", lambda e: rows.append(e))
+    monkeypatch.setattr(ledger, "check", lambda provider, est: None)
+    monkeypatch.setattr(vision_mod.GeminiVision, "__init__", lambda self: None)
+    monkeypatch.setattr(vision_mod.GeminiVision, "read_all_text", lambda self, image: VisionResult(
+        [{"text": "ACME™", "box": [0, 0, 10, 10]}, {"text": "®", "box": [0, 0, 5, 5]}], 0.004, {}))
+    result = qa.stray_text_check("out/finals/x.jpg", ["ACME"])
+    assert result["result"] == "pass" and result["stray"] == []
+
+
+def test_needs_vector_names_pictures_inside_files():
+    assert NEEDS_VECTOR == ("This client logo is raster artwork (a PNG or JPG, or a file with a picture inside), "
+                            "so it cannot be placed from the file. Ask the client for a vector file (SVG or PDF).")
+
+
+def test_no_room_for_text_says_so(env, monkeypatch):
+    e = upload_svg()
+    monkeypatch.setattr(clients, "text_room", lambda: 0)
+    with pytest.raises(ArtworkError) as err:
+        clients.confirm(e["id"], "ACME", "owner")
+    assert str(err.value) == clients.TEXT_NO_ROOM == (
+        "The active prompt rules leave no room for logo text right now. Tick “This logo has no text”, or ask a "
+        "teammate to switch off a long rule.")
+    assert registry()[0]["status"] == "pending"
+    assert clients.confirm(e["id"], None, "owner")["has_text"] is False  # no text still confirms

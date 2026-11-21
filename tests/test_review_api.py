@@ -957,12 +957,14 @@ def test_verified_or_composited_logo_can_be_approved(env, client):
     assert client.get(f"/api/reviews/{ok.id}").json()["logo_note"] is None
     assert post(client, ok.id, "approve").status_code == 200
 
-    # the real artwork placed on the reference packshot, then checked again and passed
+    # the real artwork placed on the reference packshot (a plain render), then checked again and passed
     comp = env.final(DECORATED, review="needs_person", result=logo_result(["logo_text"]))
+    anchor = env.final(PLAIN)
     placed = env.image("finals", f"{comp.sid}_logo")
     env.record({"shot_id": comp.sid, "provider": "local", "phase": "finish", "op": "composite",
-                "status": "ok", "file": placed, "source": comp.file, "root": placed, "cost_usd": 0.0})
-    env.step(comp.id, "composite", comp.file, placed)
+                "status": "ok", "file": placed, "source": anchor.file, "root": placed, "cost_usd": 0.0,
+                "composite": {"artwork": "brand/designs/oakmere-athletic.svg", "placement": "centre chest"}})
+    env.step(comp.id, "composite", anchor.file, placed)
     env.step(comp.id, "check", placed, placed, result=logo_result())
     with closing(db.connect()) as conn:
         db.set_review(conn, comp.id, "ready")

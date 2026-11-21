@@ -173,13 +173,19 @@ def test_gate_refuses_a_pass_that_measured_nothing(env, measured):
         assert logo.gate(s.path, s.spec) is None
 
 
+OAKMERE = {"artwork": "brand/designs/oakmere-athletic.svg", "placement": "centre chest"}  # the shot's own design
+
+
 def test_gate_follows_composite_lineage(env):
     s = env.shot()
     env.record(verify_event(s.file, s.sid, codes=["logo_text"]))
     assert logo.gate(s.path, s.spec) == logo.NOT_PASSED
+    anchor = env.shot(PLAIN)  # the approved plain packshot the real logo goes onto
 
-    # a studio composite is its own root; its colour correction is made from it
-    comp = env.derived(s, "logo-oakmere-athletic-s1", phase="finish", op="composite", source=s.file, root=SELF)
+    # a studio composite onto the anchor is its own root, logged under the logo shot; its colour correction is made
+    # from it
+    comp = env.derived(s, "logo-oakmere-athletic-s1", phase="finish", op="composite", source=anchor.file, root=SELF,
+                       composite=OAKMERE)
     cc = env.derived(comp, "cc", phase="finish", op="colour_correct", source=comp.file, root=comp.file)
     for img in (comp, cc):
         assert logo.made_from_composite(ledger.find(img.path)) is True
@@ -197,17 +203,102 @@ def test_gate_follows_composite_lineage(env):
     assert logo.made_from_composite(ledger.find(plain_cc.path)) is False
     assert logo.gate(plain_cc.path, s.spec) == logo.NOT_CHECKED
 
-    # a CLI composite (not its own root) onto a render that was repaired before: the Nov 1 Oakmere case
+    # a CLI composite (--as-shot, not its own root) onto a repair of the plain anchor: the Nov 1 Oakmere case
     g = env.shot()
-    g_r1 = env.derived(g, "repair1", phase="repair", root=g.file, repair_of=g.file)
-    cli = env.derived(g_r1, "logo-oakmere-athletic", phase="finish", op="composite", source=g_r1.file, root=g.file)
-    assert repair.repairs_made(g.file)  # the old studio rule refused this one
+    a = env.shot(PLAIN)
+    a_r1 = env.derived(a, "repair1", phase="repair", root=a.file, repair_of=a.file)
+    cli = env.derived(a_r1, "logo-oakmere-athletic", phase="finish", op="composite", source=a_r1.file, root=a.file,
+                      shot_id=g.sid, composite=OAKMERE)
+    assert repair.repairs_made(a.file)  # the old studio rule refused this one
     assert logo.gate(cli.path, g.spec) is None
+
+    # final review I1, probe 1: the real logo placed over the shot's own failed render (its AI logo came out 14.6 cm
+    # against 8 cm, so the AI lettering may stay visible around it), directly or through a colour correction
+    own = env.derived(s, "logo-own", phase="finish", op="composite", source=s.file, root=s.file, composite=OAKMERE)
+    own_cc = env.derived(s, "cc2", phase="finish", op="colour_correct", source=s.file, root=s.file)
+    on_cc = env.derived(own_cc, "logo-on-cc", phase="finish", op="composite", source=own_cc.file, root=SELF,
+                        composite=OAKMERE)
+    for img in (own, on_cc):
+        assert logo.gate(img.path, s.spec) == logo.NOT_PLAIN
+
+    # probe 2: another confirmed vector design placed on a plain render, logged under the logo shot
+    other = env.derived(s, "logo-kilnworks-kw", phase="finish", op="composite", source=anchor.file, root=SELF,
+                        composite={"artwork": "brand/designs/kilnworks-kw.svg", "placement": "centre chest"})
+    assert logo.gate(other.path, s.spec) == logo.DIFFERENT_DESIGN
 
     # a broken loop in the links ends; an unlogged file is refused
     loop = env.derived(s, "loop", phase="finish", op="colour_correct", source=SELF)
     assert logo.made_from_composite(ledger.find(loop.path)) is False
     assert logo.gate(ROOT / "out" / "finals" / "zz-test-never-logged.jpg", s.spec) == logo.NOT_LOGGED
+
+
+def test_composite_clears_only_its_own_design_on_a_plain_render(env):
+    """Final review I1: what was placed is the shot's own design (each rendered one), on a render shown to be plain."""
+    s = env.shot()
+    anchor = env.shot(PLAIN)
+    by_id = env.derived(s, "logo-by-id", phase="finish", op="composite", source=anchor.file, root=SELF,
+                        composite={"artwork": "oakmere-athletic"})  # the same design, named by its id
+    assert logo.gate(by_id.path, s.spec) is None
+    blank = env.derived(s, "logo-blank", phase="finish", op="composite", source=anchor.file, root=SELF)
+    assert logo.gate(blank.path, s.spec) == logo.DIFFERENT_DESIGN  # what it placed was never recorded
+
+    # two rendered designs: one composite can't be both
+    two = json.loads(json.dumps(s.spec))
+    two["shot"]["decoration"].append({**two["shot"]["decoration"][0], "artwork": "brand/designs/kilnworks-kw.svg",
+                                      "placement": "left chest", "size_cm": 9})
+    good = env.derived(s, "logo-good", phase="finish", op="composite", source=anchor.file, root=SELF,
+                       composite=OAKMERE)
+    assert logo.gate(good.path, s.spec) is None and logo.gate(good.path, two) == logo.DIFFERENT_DESIGN
+
+    # a source that is unlogged, has no spec, or already carries a composite is not shown to be plain
+    unlogged = env.derived(s, "logo-unlogged", phase="finish", op="composite", root=SELF, composite=OAKMERE,
+                           source="out/finals/zz-test-never-logged.jpg")
+    assert logo.gate(unlogged.path, s.spec) == logo.SOURCE_UNKNOWN
+    nospec = env.derived(SimpleNamespace(sid="zz-test-no-spec", file=anchor.file, spec=None), "nospec",
+                         phase="final")
+    gone = env.derived(s, "logo-gone", phase="finish", op="composite", source=nospec.file, root=SELF,
+                       composite=OAKMERE)
+    assert logo.gate(gone.path, s.spec) == logo.SOURCE_UNKNOWN
+    on_anchor = env.derived(anchor, "logo-kilnworks-kw", phase="finish", op="composite", source=anchor.file,
+                            root=SELF, composite={"artwork": "brand/designs/kilnworks-kw.svg"})
+    twice = env.derived(s, "logo-twice", phase="finish", op="composite", source=on_anchor.file, root=SELF,
+                        composite=OAKMERE)
+    assert logo.gate(twice.path, s.spec) == logo.NOT_PLAIN
+
+
+def test_studio_composite_onto_the_anchor_still_clears(env, monkeypatch):
+    """The worker's own composite (the shot's design onto the approved anchor in out/finals) clears the gate."""
+    from studio.worker import Worker
+
+    s = env.shot()
+    anchor = env.shot(PLAIN, size=(400, 500), colour=(30, 30, 30))
+    monkeypatch.setattr(logo, "placement_geometry", lambda image, placement: {
+        "centre": [200, 200], "torso_box": [60, 100, 340, 480], "occluders": []})
+    out = Worker()._composite({"id": 9001, "input": anchor.file}, {"spec": s.spec})
+    env.made.append(ROOT / out.output)
+    entry = ledger.find(ROOT / out.output)
+    assert entry["op"] == "composite" and entry["shot_id"] == s.sid and entry["source"] == anchor.file
+    assert logo.gate(ROOT / out.output, s.spec) is None
+
+
+def test_cli_composite_refuses_before_any_work(env, monkeypatch):
+    """`python -m pipeline.logo composite` checks the gate's composite rule first: no vision call, nothing logged."""
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setattr(logo, "placement_geometry", lambda *a: pytest.fail("vision called"))
+    s = env.shot()
+    anchor = env.shot(PLAIN)
+    cases = [
+        ([str(s.path), "--design", "oakmere-athletic"], logo.NOT_PLAIN),  # onto the logo shot's own render
+        ([str(s.path), "--design", "oakmere-athletic", "--as-shot", s.sid], logo.NOT_PLAIN),
+        ([str(anchor.path), "--design", "kilnworks-kw", "--as-shot", s.sid], logo.DIFFERENT_DESIGN),
+    ]
+    for args, reason in cases:
+        monkeypatch.setattr(sys, "argv", ["pipeline.logo", "composite", *args, "--placement", "centre chest",
+                                          "--size-cm", "22", "--preset", "3d_puff"])
+        with pytest.raises(SystemExit) as e:
+            logo.main()
+        assert str(e.value) == f"error: {reason}", args
+    assert not [r for r in env.rows if r.get("op") == "composite"]
 
 
 # --- the CLI: approve and export ---------------------------------------------------------------------------------

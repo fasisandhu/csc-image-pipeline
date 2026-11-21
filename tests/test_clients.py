@@ -427,6 +427,23 @@ def test_design_for_reads_both_registries(env):
 
 # --- the raster rule (Review Focus 2) ----------------------------------------------------------
 
+def plain_source(env, monkeypatch, tmp_path) -> str:
+    """A logged render of a plain front packshot (its spec in a temporary specs folder qa.spec_path reads): what a
+    composite may be placed on."""
+    from pipeline import qa
+    specs = tmp_path / "plain-specs"
+    specs.mkdir(exist_ok=True)
+    spec = build_spec({**PLAIN, "decoration": "none"})
+    (specs / f"{spec['shot']['shot_id']}.json").write_text(json.dumps(spec), encoding="utf-8")
+    real = qa.spec_path
+    monkeypatch.setattr(qa, "spec_path", lambda sid: specs / f"{sid}.json" if (specs / f"{sid}.json").exists()
+                        else real(sid))
+    render = f"out/finals/zz-test-{uuid.uuid4().hex[:6]}_anchor.jpg"
+    env.append({"ts": ledger.now().isoformat(), "status": "ok", "shot_id": spec["shot"]["shot_id"],
+                "phase": "final", "provider": "gemini", "file": render, "cost_usd": 0.134})
+    return render
+
+
 def raster_shot(env, pdf: bool = True) -> tuple[dict, dict]:
     """A confirmed raster client logo (a scanned PDF, or a PNG) and a generate_and_verify front packshot using it."""
     if pdf:
@@ -485,7 +502,8 @@ def test_raster_client_logo_never_composited(env, monkeypatch, tmp_path, pdf):
     assert logo.gate(ROOT / comp, spec) == logo.RASTER_NEVER_PLACED
 
 
-def test_vector_client_composite_still_clears(env):
+def test_vector_client_composite_still_clears(env, monkeypatch, tmp_path):
+    anchor = plain_source(env, monkeypatch, tmp_path)
     e = upload_svg()
     clients.confirm(e["id"], None, "owner")
     spec = build_spec({**PLAIN, "decoration": "design", "design": e["id"], "technique": "screen print",
@@ -494,9 +512,27 @@ def test_vector_client_composite_still_clears(env):
     env.append({"ts": ledger.now().isoformat(), "status": "ok", "shot_id": spec["shot"]["shot_id"],
                 "phase": "final", "provider": "gemini", "file": render, "cost_usd": 0.134})
     env.append({"ts": ledger.now().isoformat(), "status": "ok", "shot_id": spec["shot"]["shot_id"],
-                "provider": "local", "phase": "finish", "op": "composite", "file": comp, "source": render,
+                "provider": "local", "phase": "finish", "op": "composite", "file": comp, "source": anchor,
                 "root": comp, "cost_usd": 0.0, "composite": {"artwork": e["file"]}})
     assert logo.gate(ROOT / comp, spec) is None
+
+    # another upload of the same client, or another client's logo, never clears this shot (final review I1)
+    same_client, other_client = upload_svg(e["client"]), upload_svg()
+    for other in (same_client, other_client):
+        clients.confirm(other["id"], None, "owner")
+        placed = f"out/finals/zz-test-{uuid.uuid4().hex[:6]}_final_logo-s2.jpg"
+        env.append({"ts": ledger.now().isoformat(), "status": "ok", "shot_id": spec["shot"]["shot_id"],
+                    "provider": "local", "phase": "finish", "op": "composite", "file": placed, "source": anchor,
+                    "root": placed, "cost_usd": 0.0, "composite": {"artwork": other["file"]}})
+        assert logo.gate(ROOT / placed, spec) == logo.DIFFERENT_DESIGN
+    # nor does the right logo placed over the shot's own AI render
+    over = f"out/finals/zz-test-{uuid.uuid4().hex[:6]}_final_logo-s3.jpg"
+    env.append({"ts": ledger.now().isoformat(), "status": "ok", "shot_id": spec["shot"]["shot_id"],
+                "provider": "local", "phase": "finish", "op": "composite", "file": over, "source": render,
+                "root": over, "cost_usd": 0.0, "composite": {"artwork": e["file"]}})
+    assert logo.gate(ROOT / over, spec) == logo.SOURCE_UNKNOWN  # no spec on disk for it: not shown to be plain
+    (tmp_path / "plain-specs" / f"{spec['shot']['shot_id']}.json").write_text(json.dumps(spec), encoding="utf-8")
+    assert logo.gate(ROOT / over, spec) == logo.NOT_PLAIN
 
 
 def test_text_check_folds_accents():
@@ -555,7 +591,7 @@ def test_cli_read_failure_still_uploads(env, monkeypatch, tmp_path, capsys):
 
 # --- fix round 1 -------------------------------------------------------------------------------
 
-def test_pending_client_logo_is_never_composited(env):
+def test_pending_client_logo_is_never_composited(env, monkeypatch, tmp_path):
     """A pending logo has no confirmed record: composite refuses it before any work, and a ledgered composite of it
     never clears the gate (nor does one made for a shot whose design is pending)."""
     e = upload_svg()
@@ -576,9 +612,10 @@ def test_pending_client_logo_is_never_composited(env):
     def composite_row(artwork: str) -> str:
         comp = f"out/finals/zz-test-{uuid.uuid4().hex[:6]}_final_logo-s1.jpg"
         env.append({"ts": ledger.now().isoformat(), "status": "ok", "shot_id": spec["shot"]["shot_id"],
-                    "provider": "local", "phase": "finish", "op": "composite", "file": comp, "source": render,
+                    "provider": "local", "phase": "finish", "op": "composite", "file": comp, "source": anchor,
                     "root": comp, "cost_usd": 0.0, "composite": {"artwork": artwork}})
         return comp
+    anchor = plain_source(env, monkeypatch, tmp_path)
     assert logo.gate(ROOT / composite_row(confirmed["file"]), spec) is None
     assert logo.gate(ROOT / composite_row(e["file"]), spec) == logo.NOT_CONFIRMED  # pending artwork placed
     pending_spec = json.loads(json.dumps(spec))

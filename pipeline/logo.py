@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import re
 import unicodedata
 from pathlib import Path
@@ -43,6 +44,12 @@ RASTER_NEVER_PLACED = ("This logo is raster artwork; it is never placed from the
                        "Ask the client for a vector file (SVG or PDF).")
 # A client logo is placed or cleared only once a person confirmed it (designs.design_for finds it).
 NOT_CONFIRMED = "This client logo isn't confirmed yet; confirm its text first."
+# A composite clears only as the shot's own design placed on a plain render (final review I1): never another design
+# (another client's, or an older upload of the same client), and never over an AI logo it may not fully cover.
+DIFFERENT_DESIGN = "This composite uses a different logo from the shot's own design."
+NOT_PLAIN = "A logo can only be placed on a plain packshot, not on a render that already has an AI logo."
+SOURCE_UNKNOWN = ("The image this logo was placed on is not in out/log.jsonl with its spec, so it can't be shown to "
+                  "be a plain packshot.")
 # Trade and copyright marks are never part of a logo's text: removed before folding (NFKD would make ™ read "TM").
 MARKS = re.compile("[™℠®©]")  # ™ ℠ ® ©
 
@@ -224,15 +231,56 @@ def placement_refusal(artwork: str) -> str | None:
     return None
 
 
+def design_key(artwork: str) -> tuple[str, str]:
+    """What makes two artworks the same design: its design record's id (a sample design, or a confirmed client logo,
+    by id or file), else the artwork's normalised file path."""
+    design = design_for(artwork) if artwork else None
+    if design is not None:
+        return "id", design["id"]
+    return "file", os.path.normcase(os.path.normpath(ROOT / (artwork or "").replace("\\", "/")))
+
+
+def design_refusal(placed: str | None, rendered: list[dict]) -> str | None:
+    """DIFFERENT_DESIGN unless the placed artwork is the same design as each rendered decoration, else None."""
+    if not placed or any(design_key(placed) != design_key(d.get("artwork") or "") for d in rendered):
+        return DIFFERENT_DESIGN
+    return None
+
+
+def _logged_spec(shot_id: str | None) -> dict | None:
+    from .qa import spec_path
+
+    if not shot_id:
+        return None
+    try:
+        return json.loads(spec_path(shot_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def source_refusal(source: dict | None) -> str | None:
+    """Why a render may not take a placed logo, from its ledger entry: unlogged or without a spec (SOURCE_UNKNOWN);
+    its shot renders a design itself, or its pixels already carry a composite (NOT_PLAIN). None for a plain render
+    (an approved anchor packshot, or a repair or colour correction of one)."""
+    spec = _logged_spec((source or {}).get("shot_id"))
+    if spec is None:
+        return SOURCE_UNKNOWN
+    if rendered_decorations(spec) or composite_of(source) is not None:
+        return NOT_PLAIN
+    return None
+
+
 def _composite_refusal(composite_entry: dict, rendered: list[dict]) -> str | None:
-    """Why a composite can't clear: the artwork it placed, or the shot's rendered design, is raster or an unconfirmed
-    client logo. None when it clears."""
+    """Why a composite can't clear, else None: the artwork it placed, or the shot's rendered design, is raster or an
+    unconfirmed client logo; it placed another design than each rendered one (DIFFERENT_DESIGN); or the render it was
+    placed on was not plain (source_refusal)."""
     placed = (composite_entry.get("composite") or {}).get("artwork")
     for artwork in ([placed] if placed else []) + [d.get("artwork") or "" for d in rendered]:
         reason = placement_refusal(artwork)
         if reason:
             return reason
-    return None
+    source = composite_entry.get("source")
+    return design_refusal(placed, rendered) or source_refusal(ledger.find(source) if source else None)
 
 
 def _newest_check(image: str | Path) -> dict | None:
@@ -251,8 +299,10 @@ def _newest_check(image: str | Path) -> dict | None:
 def gate(image: str | Path, spec: dict) -> str | None:
     """None when the image's logo may be approved or exported, else the reason (NOT_LOGGED, NOT_CHECKED, NOT_PASSED,
     RASTER_NEVER_PLACED, NOT_CONFIRMED). CLAUDE.md: every logo either passes verification or is composited from the
-    real vector file. A shot with no design the model renders has nothing to clear; a composite of the real vector
-    artwork clears, and one of raster artwork or of an unconfirmed client logo never does; anything else needs its newest check to have found every rendered
+    real vector file. A shot with no design the model renders has nothing to clear; a composite clears when it placed
+    the shot's own vector design on a plain render (_composite_refusal), and one of raster artwork, of an unconfirmed
+    client logo, of another design or onto a render with an AI logo never does; anything else needs its newest check
+    to have found every rendered
     design with no reason code and with its size and ink measured (a check from before verify failed an unmeasured
     part can show no code). Wrap several calls in ledger.snapshot()."""
     rendered = rendered_decorations(spec)
@@ -478,10 +528,18 @@ def _run() -> int:
     placement = args.placement or design.get("suggested", {}).get("placement")
     size_cm = args.size_cm or design.get("suggested", {}).get("size_cm")
     preset = args.preset or TECHNIQUE_PRESET.get(design.get("suggested", {}).get("technique", ""), "print")
-    entry, spec = _spec_for(image)
+    source, spec = _spec_for(image)
+    entry = source
     if args.as_shot:
         entry = {**entry, "shot_id": args.as_shot, "root": entry.get("root") or entry.get("file")}
         spec = as_shot_spec(args.as_shot)
+    # the gate's composite rule, checked before any work: the artwork is the shot's own design (the shot the composite
+    # is logged under: --as-shot, else the image's own) and the image is a plain render
+    rendered = rendered_decorations(spec)
+    refusal = (placement_refusal(artwork) or (design_refusal(artwork, rendered) if rendered else None)
+               or source_refusal(source))
+    if refusal:
+        raise LogoError(refusal)
     cat = load_json(Path("catalogue") / f"{spec['shot']['garment']['catalogue']}.json")
     limit = cat["decoration_placements"].get(placement, {}).get("max_cm")
     if not is_missing(limit) and size_cm > limit:

@@ -601,6 +601,8 @@
                        :fill="$store.studio.jobHex(it)"><use x-bind="$store.studio.hoodie(it.answers && it.answers.catalogue)"></use></svg>
                 </span>
                 <span class="rj-txt"><span class="rj-title" x-text="it.words"></span>
+                  <span><span class="client-badge" :class="{raster: $store.studio.clientRaster(it)}"
+                              x-show="$store.studio.clientBadge(it)" x-text="$store.studio.clientBadge(it)"></span></span>
                   <small x-text="$store.studio.reviewMeta(it)"></small>
                   <small class="rj-cap" x-show="$store.studio.reviewThumb(it).length" x-text="it.caption"></small>
                   <span><span class="spill" :class="$store.studio.reviewClass(it)" x-text="$store.studio.reviewWord(it)"></span></span></span>
@@ -619,6 +621,9 @@
           <div class="rv-head">
             <h2 :id="'rv-h-' + it.id" x-text="it.words"></h2>
             <span class="small" x-text="$store.studio.reviewByline(it)"></span>
+            <!-- client artwork: whose logo, and raster artwork (never placed from the file) -->
+            <span class="client-badge" :class="{raster: $store.studio.clientRaster(it)}"
+                  x-show="$store.studio.clientBadge(it)" x-text="$store.studio.clientBadge(it)"></span>
           </div>
           <!-- progress: Sketches → Final → Checks → Fixes → Your review → Export -->
           <ol class="steps" aria-label="Progress">
@@ -902,6 +907,8 @@
               </span>
               <span class="lb-title" x-text="$store.studio.tileTitle(it)"></span>
               <small x-show="$store.studio.tileSub(it)" x-text="$store.studio.tileSub(it)"></small>
+              <span><span class="client-badge" :class="{raster: $store.studio.clientRaster(it)}"
+                          x-show="$store.studio.clientBadge(it)" x-text="$store.studio.clientBadge(it)"></span></span>
               <small class="rj-cap" x-text="it.caption"></small>
             </button></li>
           </template>
@@ -917,6 +924,8 @@
             <button type="button" class="btn close" @click="$store.studio.closeRecord()">Close</button>
           </div>
           <span class="ref-badge inline" x-show="it.reference">Reference packshot</span>
+          <span class="client-badge inline" :class="{raster: $store.studio.clientRaster(it)}"
+                x-show="$store.studio.clientBadge(it)" x-text="$store.studio.clientBadge(it)"></span>
           <div class="lib-rec-img">
             <template x-for="f in $store.studio.libraryThumb(it)" :key="f">
               <img x-bind="$store.studio.imgSrc(f)" :alt="it.words" @error="$store.studio.libraryBroken(f)">

@@ -1558,6 +1558,12 @@
       reviewClass(it) { return REVIEW_CLASS[it.review] || ''; },
       reviewMeta(it) { return [clockText(it.created), smallMoney(it.cost_usd)].filter(Boolean).join(' · '); },
       reviewByline(it) { return ['Asked for by ' + it.user, clockText(it.created)].filter(Boolean).join(' · '); },
+      clientBadge(it) {  // "Client logo · Northbank" (+ " · raster artwork"); '' for a shot with no client artwork
+        const c = plainObject(it && it.client_logo);
+        if (typeof c.client !== 'string' || !c.client) return '';
+        return 'Client logo · ' + c.client + (c.raster === true ? ' · raster artwork' : '');
+      },
+      clientRaster(it) { return plainObject(it && it.client_logo).raster === true; },
       reviewThumb(it) { return it.latest && !this.review.broken[it.latest] ? [it.latest] : []; },  // keyed: x-bind binds once
 
       // --- review: progress line --------------------------------------------------------------------

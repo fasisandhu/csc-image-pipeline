@@ -432,3 +432,7 @@ dl.rec .li dd { margin:0; overflow-wrap:anywhere; }
 .lc-btns { display:flex; gap:8px; margin-top:12px; }
 .lc-btns .btn { padding:8px 14px; }
 .prod-note { margin:6px 0 0; }
+/* plan 4 task 7: Review and Library name a client's logo ("Client logo · Northbank"); raster artwork in amber */
+.client-badge { display:inline-block; margin-top:4px; font-size:10.5px; font-weight:700; line-height:1.4; color:#2d3f66; background:#e6ebf5; border-radius:20px; padding:1px 8px; overflow-wrap:anywhere; }
+.client-badge.raster { color:#7a4300; background:#fbe3c4; }
+.client-badge.inline { margin:0 0 8px; }

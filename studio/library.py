@@ -22,7 +22,7 @@ from typing import Callable
 from PIL import Image
 
 from pipeline import compile as compiler
-from pipeline import finish, ledger, logo, qa, repair
+from pipeline import designs, finish, ledger, logo, qa, repair
 from pipeline.compile import ROOT, CompileError, compile_spec, load_json, resolve_colour
 from pipeline.providers.gemini import model_label
 from pipeline.specs import colour_id, load_recipes
@@ -48,6 +48,9 @@ CODE_WORDS = {
     "colour_wrong": "the colour", "colour_drift": "the colour shade",
 }
 CHANGE_LABELS = {"unintended_text": "Remove stray text"}
+# A logo measurement verify could not make (its decoration's `unmeasured`), in plain words.
+UNMEASURED_WORDS = {"size": "size", "ink": "colours"}
+UNKNOWN_CLIENT = "Unknown client"  # client artwork whose registry entry is gone
 KIND_LABELS = {"packshot": "Packshot", "on_model": "On model"}
 SCOPE_LABELS = {"all": "All images", "packshot": "Packshots", "on_model": "On-model"}
 
@@ -247,6 +250,21 @@ def logo_cleared(spec: dict, latest: str | None) -> bool:
     return latest is not None and logo.gate(ROOT / latest, spec) is None
 
 
+# --- client artwork ------------------------------------------------------------------------------
+def client_logo(spec: dict) -> dict | None:
+    """The shot's first rendered client design as Review and Library show it: {"client", "raster", "has_text"}; None
+    when the shot renders no client artwork. Never its file, id or text. Artwork whose registry entry is gone counts
+    as raster (designs.is_raster), with no name to show."""
+    for d in logo.rendered_decorations(spec or {}):
+        artwork = d.get("artwork") or ""
+        if not designs.is_client(artwork):
+            continue
+        entry = designs.client_entry(artwork) or {}
+        return {"client": _words(entry.get("client")) or UNKNOWN_CLIENT, "raster": designs.is_raster(artwork),
+                "has_text": bool(entry.get("has_text"))}
+    return None
+
+
 # --- checks in plain words -----------------------------------------------------------------------
 def _colour_words(colour: dict | None, tolerance: float) -> dict | None:
     if colour is None:
@@ -269,14 +287,18 @@ def _text_words(stray: dict | None) -> dict | None:
 
 def _logo_words(verdict: dict | None) -> list[dict]:
     """Each decoration of a logo check in plain words, by the gate's rule (logo.decoration_passed): a size or ink
-    never measured is a fault even with no reason code (a check from before verify failed those)."""
+    never measured is a fault even with no reason code (a check from before verify failed those). What verify says
+    it could not measure (`unmeasured`) is named too: "…: the logo size; its size could not be measured"."""
     out = []
     for d in (verdict or {}).get("decorations") or []:
         faults = [code_words(c) for c in [*(d.get("codes") or []), *logo.unmeasured_codes(d)]]
+        unmeasured = [UNMEASURED_WORDS.get(p, str(p)) for p in d.get("unmeasured") or []]
         if not d.get("found"):
             words = f"No logo found on the {d.get('placement')}"
         else:
             words = "The logo matches" if not faults else "The logo needs a look: " + ", ".join(faults)
+            if faults and unmeasured:
+                words += f"; its {' and '.join(unmeasured)} could not be measured"
         out.append({"placement": d.get("placement"), "ok": logo.decoration_passed(d),
                     "box": d.get("box"), "words": words})
     return out
@@ -355,6 +377,7 @@ def review_item(job: dict, steps: list[dict]) -> dict:
         "id": job["id"], "user": job["user"], "created": job["created"], "updated": job["updated"],
         "answers": job.get("answers") or {}, "shot_id": shot_id, "words": shot_words(job),
         "caption": caption_for(job.get("answers")), "layout": served(job.get("layout")),
+        "client_logo": client_logo(spec),
         "review": review, "reason": _public(job.get("review_reason")),
         # why a plain front packshot open to a verdict has no "Approve as reference packshot" (None for other shots)
         "anchor_note": refusal if open_ and refusal not in (None, NOT_PLAIN) else None,
@@ -460,6 +483,7 @@ def library_item(job: dict, steps: list[dict]) -> dict | None:
         "id": job["id"], "shot_id": ((job.get("spec") or {}).get("shot") or {}).get("shot_id"),
         "words": shot_words(job), "caption": caption_for(job.get("answers")), "image": served(latest),
         "purpose": (job.get("answers") or {}).get("purpose"),  # "website" or "client": a client mockup gets a PDF
+        "client_logo": client_logo(job.get("spec") or {}),
         **facts, "ai_model_label": model_label(entry.get("model"), entry.get("tier")),  # never the model id
         "reference": _is_reference(job, latest),
         "cost_usd": cost_so_far(job, steps),

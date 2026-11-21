@@ -673,3 +673,55 @@ def test_suite_writes_client_files_only_in_its_own_folder(env, monkeypatch):
     monkeypatch.setattr(designs, "CLIENTS_DIR", real)
     assert designs.client_path("clients/acme/client-acme-0000.png") == "clients/acme/client-acme-0000.png"
     assert designs.client_path("brand/designs/png/oakmere-athletic.png") == "brand/designs/png/oakmere-athletic.png"
+
+
+# --- final fix wave: live text is never placed from the file (M3) ------------------------------
+
+LIVE_TEXT_SVG = (f'<svg xmlns="{SVG_NS}" viewBox="0 0 200 80"><rect x="0" y="10" width="200" height="60" '
+                 'fill="#1F2A44"/><text x="10" y="50" font-size="30" fill="#EDE6D6">NORTHBANK</text></svg>'
+                 ).encode("utf-8")
+
+
+def test_live_text_logo_is_never_composited(env, monkeypatch, tmp_path):
+    """Owner's ruling on final review M3: resvg would draw live text in a substitute font, which is not the client's
+    logo. Such a file is vector, but never placed from the file; a person asks for outlined text."""
+    e = upload_svg(data=LIVE_TEXT_SVG)
+    assert artwork.LIVE_TEXT in e["warnings"] and e["raster"] is False and e["compositable"] is False
+    assert upload_svg()["compositable"] is True  # outlined (no live text): placed as before
+    clients.confirm(e["id"], "NORTHBANK", "owner")
+    assert logo.LIVE_TEXT_NEVER_PLACED == ("This logo uses live text, so it can't be placed from the file without "
+                                           "changing its font. Ask the client for a file with outlined text.")
+    for art in (e["id"], e["file"]):
+        assert logo.placement_refusal(art) == logo.LIVE_TEXT_NEVER_PLACED
+        with pytest.raises(logo.LogoError) as err:
+            logo.composite(ROOT / "out" / "finals" / "zz-test-none.jpg", art, "left chest", 9, "print")
+        assert str(err.value) == logo.LIVE_TEXT_NEVER_PLACED
+    assert FakeVision.made == 0
+
+    # an entry from before the flag counts by its warning
+    old = {k: v for k, v in designs.client_entry(e["id"]).items() if k != "compositable"}
+    designs.CLIENT_REGISTRY.write_text(json.dumps({"designs": [old]}), encoding="utf-8")
+    assert logo.placement_refusal(e["id"]) == logo.LIVE_TEXT_NEVER_PLACED
+
+    # a composite of it in the ledger never clears the gate
+    spec = build_spec({**PLAIN, "decoration": "design", "design": e["id"], "technique": "screen print",
+                       "placement": "left chest", "size_cm": 9})
+    anchor = plain_source(env, monkeypatch, tmp_path)
+    comp = f"out/finals/zz-test-{uuid.uuid4().hex[:6]}_final_logo-s1.jpg"
+    env.append({"ts": ledger.now().isoformat(), "status": "ok", "shot_id": spec["shot"]["shot_id"],
+                "provider": "local", "phase": "finish", "op": "composite", "file": comp, "source": anchor,
+                "root": comp, "cost_usd": 0.0, "composite": {"artwork": e["file"]}})
+    assert logo.gate(ROOT / comp, spec) == logo.LIVE_TEXT_NEVER_PLACED
+
+    # the studio chain sends a failed live-text logo to a person with that reason: no anchor lookup, no step
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "studio.db")
+    monkeypatch.setattr(worker_mod, "anchor_source", lambda spec: pytest.fail("anchor looked up"))
+    render = f"out/finals/zz-test-{uuid.uuid4().hex[:6]}_final.jpg"
+    with closing(db.connect()) as conn:
+        jid = db.create_job(conn, "owner", "final", {}, spec, {"base_usd": 0.134})
+        db.add_step(conn, jid, "check", render)
+        (step,) = db.steps_for(conn, jid)
+        r = {"complete": True, "next": "composite", "next_code": "logo_text", "codes": ["logo_text"]}
+        decided = Worker(db.connect)._decide(conn, step, db.get_job(conn, jid), r)
+        assert decided == ("needs_person", logo.LIVE_TEXT_NEVER_PLACED, None)
+        assert [s["id"] for s in db.steps_for(conn, jid)] == [step["id"]]

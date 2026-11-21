@@ -42,6 +42,10 @@ NOT_PASSED = "The logo on this image did not pass its check."
 # composites only from the real vector file. composite refuses it, and a composite of it never clears the gate.
 RASTER_NEVER_PLACED = ("This logo is raster artwork; it is never placed from the file. "
                        "Ask the client for a vector file (SVG or PDF).")
+# A vector client file with live text is never placed from the file either (owner's ruling, final review M3): resvg
+# would draw the text in a font on this PC, which is not the client's logo.
+LIVE_TEXT_NEVER_PLACED = ("This logo uses live text, so it can't be placed from the file without changing its font. "
+                          "Ask the client for a file with outlined text.")
 # A client logo is placed or cleared only once a person confirmed it (designs.design_for finds it).
 NOT_CONFIRMED = designs.NOT_CONFIRMED
 # A composite clears only as the shot's own design placed on a plain render (final review I1): never another design
@@ -222,12 +226,23 @@ def made_from_composite(entry: dict | None) -> bool:
     return composite_of(entry) is not None
 
 
+def _live_text(art: str) -> bool:
+    """A client file whose cleaned SVG still has live text: marked not compositable at upload, or, for an entry from
+    before that mark, carrying the LIVE_TEXT warning."""
+    entry = designs.client_entry(art)
+    return entry is not None and (entry.get("compositable") is False
+                                  or artwork.LIVE_TEXT in (entry.get("warnings") or []))
+
+
 def placement_refusal(artwork: str) -> str | None:
-    """Why this artwork may never be placed from its file (RASTER_NEVER_PLACED, NOT_CONFIRMED), or None."""
+    """Why this artwork may never be placed from its file (RASTER_NEVER_PLACED, NOT_CONFIRMED,
+    LIVE_TEXT_NEVER_PLACED), or None."""
     if is_raster(artwork):
         return RASTER_NEVER_PLACED
     if is_client(artwork) and design_for(artwork) is None:
         return NOT_CONFIRMED
+    if _live_text(artwork):
+        return LIVE_TEXT_NEVER_PLACED
     return None
 
 

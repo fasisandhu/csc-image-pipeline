@@ -15,8 +15,8 @@ The review chain (one final job):
     check: regenerate         -> regenerate (a new final, routed)        fixing
     check: composite          -> composite onto the approved anchor's
                                  final (free; logged under the shot)     fixing, or needs_person with no source
-                                 (raster client artwork: nothing;        or a raster logo (NEEDS_VECTOR)
-                                 it is never placed from the file)
+                                 (raster client artwork: nothing;        or a raster logo (NEEDS_VECTOR), or
+                                 it is never placed from the file)       another logo.placement_refusal (live text)
     check: flag or incomplete -> (nothing)                               needs_person
     finish/repair/regenerate/
     composite done            -> check on its output                     fixing
@@ -323,8 +323,12 @@ class Worker:
                 return "needs_person", FACE_UNCHECKED, None
             return "fixing", None, ("regenerate", None, None)
         if action == "composite":
-            if any(is_raster(d["artwork"]) for d in logo.rendered_decorations(spec)):  # never placed from the file
+            rendered = logo.rendered_decorations(spec)
+            if any(is_raster(d["artwork"]) for d in rendered):  # never placed from the file
                 return "needs_person", NEEDS_VECTOR, None
+            refusal = next(filter(None, (logo.placement_refusal(d["artwork"]) for d in rendered)), None)
+            if refusal:  # e.g. live text (LIVE_TEXT_NEVER_PLACED): a person asks the client for another file
+                return "needs_person", refusal, None
             if any(s["kind"] == "composite" for s in db.steps_for(conn, job["id"])):  # one per job
                 return "needs_person", COMPOSITE_FAULT, None
             source = anchor_source(spec) if front_packshot(spec) else None

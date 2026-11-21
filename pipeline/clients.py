@@ -255,6 +255,8 @@ def upload(data: bytes, filename: str, client: str, by: str) -> dict:
             "original": _rel(original),
             "source_type": SOURCE_TYPE[kind],
             "raster": bool(raster),
+            # placed from the file only when vector with no live text (resvg would draw live text in a substitute font)
+            "compositable": not raster and artwork.LIVE_TEXT not in notes,
             "width_px": rgba.width,
             "height_px": rgba.height,
             "colours": colours,

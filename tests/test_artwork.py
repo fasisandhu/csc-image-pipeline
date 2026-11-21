@@ -226,7 +226,8 @@ def test_svg_cleaning_stays_linear():
     out, _ = clean_svg((HEAD + "<g/><set/>" * pairs + "</svg>").encode())
     elapsed = time.perf_counter() - started
     assert out.count(b"<g />") == pairs and b"<set" not in out
-    assert elapsed < 2.0, f"cleaning 1 MB took {elapsed:.1f} s: dropping elements must be one pass per parent"
+    # linear takes ~0.3 s; the quadratic bug took 135 s. 10 s tolerates a busy machine and still catches it.
+    assert elapsed < 10.0, f"cleaning 1 MB took {elapsed:.1f} s: dropping elements must be one pass per parent"
 
 
 def test_svg_element_count_is_capped():

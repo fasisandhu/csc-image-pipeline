@@ -12,7 +12,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import starlette.requests
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -202,12 +201,12 @@ def test_raster_option_says_raster(env, client):
 def test_upload_limits(env, client, monkeypatch):
     before = client_files()
     parsed = []
-    real_form = starlette.requests.Request.form
+    real_form = app_mod.upload_form
 
-    def spy(self, *a, **kw):
-        parsed.append(kw)
-        return real_form(self, *a, **kw)
-    monkeypatch.setattr(starlette.requests.Request, "form", spy)
+    def spy(request):
+        parsed.append(request.headers.get("content-type", "").split(";")[0])
+        return real_form(request)
+    monkeypatch.setattr(app_mod, "upload_form", spy)
 
     way_over = post_logo(client, b"<svg" + b" " * (MAX_UPLOAD_BYTES + 70_000), who=name())
     assert way_over.status_code == 413 and way_over.json() == {"error": TOO_BIG}
@@ -215,7 +214,7 @@ def test_upload_limits(env, client, monkeypatch):
 
     just_over = post_logo(client, b"<svg" + b" " * (MAX_UPLOAD_BYTES - 3), who=name())
     assert just_over.status_code == 413 and just_over.json() == {"error": TOO_BIG}
-    assert parsed == [{"max_files": 1, "max_fields": 1}]
+    assert parsed == ["multipart/form-data"]
 
     def chunks():
         yield b"--x\r\n"
@@ -242,6 +241,34 @@ def test_upload_limits(env, client, monkeypatch):
 
     assert client_files() == before and FakeVision.reads == 0  # nothing written, nothing read
     assert designs.client_designs(confirmed_only=False) == []
+
+
+def test_upload_body_stays_in_memory(env, client, monkeypatch):
+    """Final review M2: a client file over Starlette's 1 MB spool size is parsed in memory, never spooled to a file
+    under the OS temp folder (left behind if the process died mid-request). The size is capped before parsing."""
+    import tempfile
+
+    from starlette import formparsers
+
+    spools, rolled = [], []
+
+    class Spy(tempfile.SpooledTemporaryFile):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            spools.append(self._max_size)
+
+        def rollover(self):
+            rolled.append(self._max_size)
+            super().rollover()
+    monkeypatch.setattr(formparsers, "SpooledTemporaryFile", Spy)
+
+    big = VECTOR_SVG.replace(b"</svg>", b"<!--" + b" " * (3 * 1024 * 1024) + b"--></svg>")  # 3 MB, a valid SVG
+    r = post_logo(client, big)
+    assert r.status_code == 201, r.text
+    assert spools == [MAX_UPLOAD_BYTES + app_mod.UPLOAD_SLACK] and rolled == []
+
+    r = post_logo(client, b"<svg" + b" " * (MAX_UPLOAD_BYTES - 3))  # just over the cap: refused, still in memory
+    assert r.status_code == 413 and rolled == []
 
 
 def test_only_previews_are_served(env, client):

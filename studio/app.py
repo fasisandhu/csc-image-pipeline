@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
-from contextlib import closing
+from contextlib import aclosing, closing
 from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -22,8 +22,9 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
-from starlette.datastructures import Headers, UploadFile
+from starlette.datastructures import FormData, Headers, UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartException, MultiPartParser, parse_options_header
 
 from pipeline import clients, designs, finish, ledger, qa
 from pipeline import compile as compiler
@@ -506,11 +507,28 @@ def list_jobs(limit: int = 20, user: str = Depends(current_user)):
 
 
 # --- client logos: upload, list and confirm ------------------------------------------------------
+async def upload_form(request: Request) -> FormData:
+    """The upload's form (one file, one field) with the file held in memory: Starlette would spool a part over 1 MB
+    to a file under the OS temp folder, outside clients/ and left there if the process died mid-request. The body is
+    already capped at MAX_UPLOAD_BYTES + UPLOAD_SLACK, so that is the spool size. A body that is not multipart has no
+    file part and is parsed as before. A broken body raises StarletteHTTPException (400)."""
+    content_type, _ = parse_options_header(request.headers.get("content-type") or "")
+    if content_type != b"multipart/form-data":
+        return await request.form(max_files=1, max_fields=1)
+    try:
+        async with aclosing(request.stream()) as stream:
+            parser = MultiPartParser(request.headers, stream, max_files=1, max_fields=1)
+            parser.spool_max_size = MAX_UPLOAD_BYTES + UPLOAD_SLACK  # this parser only: nothing touches the disk
+            return await parser.parse()
+    except MultiPartException as e:
+        raise StarletteHTTPException(400, detail=e.message) from None
+
+
 @app.post("/api/clients/logos", status_code=201)
 async def upload_logo(request: Request, user: str = Depends(current_user)):
     """A client's SVG, PDF, PNG or JPG (multipart `file`) and the client's name (`client`): a pending logo, its text
     read once for the person to check (a failed read leaves the text to type, and the upload stands). The size is
-    checked from Content-Length before the body is parsed, then again on the bytes read."""
+    checked from Content-Length before the body is parsed (in memory: upload_form), then again on the bytes read."""
     length = request.headers.get("content-length")
     if length is None or "transfer-encoding" in request.headers:  # a chunked body has no size to check first
         return JSONResponse({"error": NO_LENGTH}, 411)
@@ -519,7 +537,7 @@ async def upload_logo(request: Request, user: str = Depends(current_user)):
     if int(length) > MAX_UPLOAD_BYTES + UPLOAD_SLACK:
         return JSONResponse({"error": TOO_BIG}, 413)
     try:
-        form = await request.form(max_files=1, max_fields=1)
+        form = await upload_form(request)
     except StarletteHTTPException:  # too many files or fields, or a broken body
         return JSONResponse({"error": BAD_FORM}, 400)
     try:

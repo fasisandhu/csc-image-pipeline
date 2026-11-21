@@ -18,7 +18,7 @@ Press **Upload a logo**. Type the **Client name** as the client writes it, up to
 
 The logo card shows the logo as Studio will use it, and the text it read under **What the logo says**.
 
-- Fix anything it read wrong, letter for letter: every image's logo is checked against this text. Trademark signs (™ ® ©) are left out of the check.
+- Fix anything it read wrong, letter for letter: every image's logo is checked against this text. Trademark signs (™ ℠ ® ©) are left out of the check.
 - If the logo has no words, tick **This logo has no text**.
 - For a PDF, compare the two pictures and tick **The preview matches the PDF**.
 - Press **Confirm logo**. The logo then joins the designs, with the client's name on its tile. A confirmed logo never changes: to correct one, upload the file again.

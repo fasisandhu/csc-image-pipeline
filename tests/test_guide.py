@@ -362,3 +362,15 @@ def test_decoration_question_reads_for_client_mockups():
     sec = next(q for q in doc["sections"] if q["id"] == "decoration")
     assert "client" in sec["hint"] and "client" in sec["tip"]
     assert "sample" in sec["hint"]
+
+
+def test_client_logo_words_match_the_rules():
+    """Final review M6: the guide names every mark the text check strips (logo.MARKS), and the generate-shots skill
+    says when a raster logo goes to the client: after its one repair."""
+    from pipeline import logo
+
+    root = Path(__file__).resolve().parents[1]
+    guide_text = (root / "studio" / "guide" / "use-a-clients-logo.md").read_text(encoding="utf-8")
+    assert all(mark in guide_text for mark in "™℠®©") and logo.MARKS.pattern == "[™℠®©]"
+    skill = (root / "plugins" / "csc-studio" / "skills" / "generate-shots" / "SKILL.md").read_text(encoding="utf-8")
+    assert "fails after its one repair" in skill and "fails twice" not in skill

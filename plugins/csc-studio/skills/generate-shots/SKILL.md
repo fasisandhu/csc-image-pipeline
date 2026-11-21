@@ -35,7 +35,7 @@ $PY -m pipeline.router specs/<shot>.json ... --drafts 3  # plan and total estima
 
 ## Client logos
 
-Client logos are only for client mockups. A spec with a client logo lives in `out/specs/` and its prompts in `out/prompts/` (both git-ignored): pass `out/specs/<shot>.json` wherever this skill says `specs/<shot>.json`. The client-artwork entries are in `clients/designs.json` (confirmed entries only). A raster logo is never `placeholder_then_composite`; it is rendered and verified, and if it fails twice the user asks the client for a vector file.
+Client logos are only for client mockups. A spec with a client logo lives in `out/specs/` and its prompts in `out/prompts/` (both git-ignored): pass `out/specs/<shot>.json` wherever this skill says `specs/<shot>.json`. The client-artwork entries are in `clients/designs.json` (confirmed entries only). A raster logo is never `placeholder_then_composite`; it is rendered and verified, and if it fails after its one repair the user asks the client for a vector file.
 
 ## Failures
 

@@ -261,7 +261,8 @@ def _approval_pdf(im: Image.Image, spec: dict, record: dict, out_dir: Path) -> P
 
 def record_verdict(image: Path, verdict: str, note: str, by: str = "user") -> int | None:
     """Record a person's verdict. `by` is who decided: "user" from this CLI, the studio user id from the page.
-    A rejection's note becomes a pending prompt rule; returns its index in brand/prompt_rules.json, else None.
+    A rejection's note becomes a pending prompt rule; returns its index in brand/prompt_rules.json, else None. A rule
+    from a client shot is marked "client": true, so every prompt that uses it is written only to out/prompts/.
     The rejection and its rule are recorded both or neither: the rule is written first and taken back if the
     rejection cannot be logged. An approval of an image whose logo has not cleared logo.gate raises LogoNotCleared
     before anything is recorded; a rejection is always recorded."""
@@ -276,8 +277,11 @@ def record_verdict(image: Path, verdict: str, note: str, by: str = "user") -> in
     had_rules = compiler.RULES_PATH.exists()
     rules = compiler.load_rules()
     before = json.loads(json.dumps(rules))
-    rules["rules"].append({"status": "pending", "applies_to": "all", "note": note, "prompt_text": "",
-                           "from_shot": entry["shot_id"], "date": ledger.now().date().isoformat()})
+    rule = {"status": "pending", "applies_to": "all", "note": note, "prompt_text": "",
+            "from_shot": entry["shot_id"], "date": ledger.now().date().isoformat()}
+    if compiler.has_client_artwork(spec):  # the note may name the client: prompts using it stay in out/prompts/
+        rule["client"] = True
+    rules["rules"].append(rule)
     compiler.save_rules(rules)
     try:
         ledger.record(event)

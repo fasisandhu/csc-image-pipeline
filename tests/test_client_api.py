@@ -18,6 +18,7 @@ from PIL import Image
 
 from pipeline import designs, ledger
 from pipeline.artwork import MAX_UPLOAD_BYTES, MISMATCH, TOO_BIG
+from pipeline.compile import compile_spec, write
 from pipeline.clients import CONFIRMED, NAME_EMPTY, NOT_FOUND, PREVIEW_FIRST, TEXT_LONG
 from pipeline.providers import ProviderError
 from pipeline.providers import vision as vision_mod
@@ -434,6 +435,20 @@ def test_client_flow_leaves_git_status_unchanged(env, client, monkeypatch):
         assert any(e.get("event") == "rejected" for e in env.rows)
         assert _git_status() == before
 
+        # the rule drafted from that note, switched on, names the client: a website shot using it stays out of git
+        index = r.json()["rule"]["index"]
+        r = client.post(f"/api/rules/{index}/activate",
+                        json={"prompt_text": f"Keep the {who} logo larger", "applies_to": "all"})
+        assert r.status_code == 200, r.text
+        website = build_spec(SAMPLE)
+        wid = f"zz-test-{uuid.uuid4().hex[:8]}"
+        website["shot"]["shot_id"] = website["set"]["set_id"] = wid
+        compiled = compile_spec(website)
+        assert who in compiled.prompts["paragraph"]
+        md = write(compiled)
+        made += [md, md.with_suffix(".json"), ROOT / "prompts" / f"{wid}.md", ROOT / "prompts" / f"{wid}.json"]
+        assert md.parent == ROOT / "out" / "prompts"
+        assert _git_status() == before
     finally:
         for p in made:
             p.unlink(missing_ok=True)

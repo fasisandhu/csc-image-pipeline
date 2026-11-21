@@ -6,7 +6,8 @@ are left out of the prompt and reported as warnings, never invented.
     python -m pipeline.compile specs/<shot>.json [...]   # writes prompts/<shot_id>.json and .md
 
 A shot with a client's logo is kept out of the tracked folders (the repo is public): its prompts go to out/prompts/,
-and its spec belongs in out/specs/, never specs/.
+and its spec belongs in out/specs/, never specs/. So do the prompts of any shot whose paragraph uses a prompt rule drafted
+from a client shot's rejection note (the note may name the client). A client logo nobody confirmed is never compiled.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .designs import design_for, is_client, is_raster, ref_png
+from .designs import NOT_CONFIRMED, design_for, is_client, is_raster, ref_png
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS_DIR = ROOT / "specs"                      # hand-written specs (tracked): never a client's
@@ -59,7 +60,7 @@ class Compiled:
     qa: list[str]
     warnings: list[str] = field(default_factory=list)
     word_count: int = 0
-    client: bool = False  # a decoration's artwork is a client's (designs.is_client): written only to out/prompts/
+    client: bool = False  # client artwork, or a rule from a client shot (client_rule): written only to out/prompts/
 
 
 def is_missing(value) -> bool:
@@ -192,6 +193,8 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
     # --- decoration and labels -----------------------------------------------------------
     deco_text, has_logo = [], False
     for d in shot.get("decoration", []):
+        if is_client(d.get("artwork") or "") and design_for(d["artwork"]) is None:  # pending, or no entry at all
+            raise CompileError(NOT_CONFIRMED)
         if d.get("render_mode") != "generate_and_verify" and is_raster(d.get("artwork") or ""):
             raise CompileError(RASTER_PLACEHOLDER)
         place = cat["decoration_placements"].get(d["placement"])
@@ -244,9 +247,9 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
     cam = shot["camera"]
     camera_text = _sentence(f"Camera: {cam['angle']}, {cam['lens']} lens, {cam['framing']}")
     scopes = {"all", cat["id"], "on_model" if m.get("present") else "packshot"}
-    rules = load_rules()["rules"]
-    rule_text = " ".join(_sentence(r["prompt_text"]) for r in rules
-                         if r.get("status") == "active" and r.get("applies_to") in scopes and r.get("prompt_text"))
+    used = [r for r in load_rules()["rules"]
+            if r.get("status") == "active" and r.get("applies_to") in scopes and r.get("prompt_text")]
+    rule_text = " ".join(_sentence(r["prompt_text"]) for r in used)
     style_block = s.get("style_block") or brand["style_block"]
     if style_block != brand["style_block"]:
         warn.append("set style_block differs from brand/brand.json")
@@ -305,8 +308,15 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
         qa=qa,
         warnings=warn,
         word_count=words,
-        client=has_client_artwork(spec),
+        client=has_client_artwork(spec) or any(client_rule(r) for r in used),
     )
+
+
+def client_rule(rule: dict) -> bool:
+    """Whether a prompt rule came from a client shot's rejection (its note, and so its sentence, may name the client):
+    marked "client" by finish.record_verdict, or, for a rule from before that mark, a shot id holding a client
+    design id ("-client-")."""
+    return rule.get("client") is True or "-client-" in str(rule.get("from_shot") or "")
 
 
 def has_client_artwork(spec: dict) -> bool:

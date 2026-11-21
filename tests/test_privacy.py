@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from pipeline import compile as compiler
-from pipeline import ledger, qa
+from pipeline import designs, finish, ledger, qa
 from pipeline.compile import CompileError, compile_file, compile_spec, write
 from pipeline.designs import is_client
 from pipeline.specs import build_spec
@@ -27,6 +27,10 @@ DECORATED = {"purpose": "client", "catalogue": "pullover-oversized", "colour": "
              "recipe": "packshot-front", "decoration": "design", "design": "oakmere-athletic",
              "technique": "3D puff embroidery", "placement": "centre chest", "size_cm": 22}
 CLIENT_ART = "clients/zz-test-x/client-zz-test-x-0000.svg"
+CLIENT_ENTRY = {"id": "client-zz-test-x-0000", "client": "ZZ Test X", "client_slug": "zz-test-x", "file": CLIENT_ART,
+                "png": "clients/zz-test-x/client-zz-test-x-0000.png",
+                "ref_png": "clients/zz-test-x/client-zz-test-x-0000_ref.png", "raster": False,
+                "colours": ["#1F2A44"], "status": "confirmed", "text": "ZZ TEST", "has_text": True}
 REFUSED = "A spec with a client logo belongs in out/specs/ (git-ignored), never specs/."
 
 
@@ -154,6 +158,12 @@ def test_is_client():
         assert not is_client(art), art
 
 
+@pytest.fixture(autouse=True)
+def confirmed_client_logo(isolated_client_registry):
+    """CLIENT_ART is a confirmed client logo in the conftest's temporary registry (compile refuses an unconfirmed one)."""
+    isolated_client_registry.write_text(json.dumps({"designs": [CLIENT_ENTRY]}), encoding="utf-8")
+
+
 def client_spec() -> dict:
     spec = build_spec(DECORATED)
     sid = f"zz-test-{uuid.uuid4().hex[:8]}"
@@ -205,3 +215,73 @@ def test_checklist_reads_out_prompts():
         assert qa.checklist(sid) == ["zz line one", "zz line two"]  # no spec anywhere: the compiled file is read
     finally:
         path.unlink(missing_ok=True)
+
+
+# --- final fix wave: unconfirmed client logos never compile (M1); client rules stay out of git (I2) ---------------
+def test_unconfirmed_client_logo_never_compiles(isolated_client_registry):
+    """The CLI never spends on a logo nobody confirmed: compile refuses it in either render mode."""
+    pending = {**CLIENT_ENTRY, "status": "pending", "text": None, "has_text": None}
+    for registry in ([pending], []):  # pending, or no registry entry at all
+        isolated_client_registry.write_text(json.dumps({"designs": registry}), encoding="utf-8")
+        for mode in ("generate_and_verify", "placeholder_then_composite"):
+            for artwork in (CLIENT_ART, CLIENT_ENTRY["id"]):
+                spec = client_spec()
+                spec["shot"]["decoration"][0].update(render_mode=mode, artwork=artwork)
+                with pytest.raises(CompileError) as err:
+                    compile_spec(spec)
+                assert str(err.value) == designs.NOT_CONFIRMED == "This client logo isn't confirmed yet; confirm its text first."
+    isolated_client_registry.write_text(json.dumps({"designs": [CLIENT_ENTRY]}), encoding="utf-8")
+    assert compile_spec(client_spec()).client is True  # once confirmed it compiles
+
+
+def _tracked_prompts() -> dict:
+    folder = ROOT / "prompts"
+    return {p.name: p.stat().st_mtime_ns for p in folder.iterdir()} if folder.exists() else {}
+
+
+def test_rule_from_a_client_shot_keeps_every_prompt_using_it_out_of_git(monkeypatch, tmp_path):
+    """Final review I2: a client shot's rejection note may name the client. Once its rule is switched on, a website
+    shot whose paragraph uses it writes its prompts to out/prompts/, never the tracked prompts/."""
+    rows: list[dict] = []
+    monkeypatch.setattr(ledger, "entries", lambda: rows)
+    monkeypatch.setattr(ledger, "record", lambda e: rows.append(e) or e)
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    monkeypatch.setattr(finish, "spec_path", lambda sid: specs / f"{sid}.json")
+    spec = client_spec()
+    sid = spec["shot"]["shot_id"]
+    (specs / f"{sid}.json").write_text(json.dumps(spec), encoding="utf-8")
+    rows.append({"status": "ok", "file": f"out/finals/{sid}_final.jpg", "shot_id": sid, "phase": "final"})
+
+    index = finish.record_verdict(ROOT / "out" / "finals" / f"{sid}_final.jpg", "rejected",
+                                  "The ZZ Test Northbank logo is too small.")
+    doc = compiler.load_rules()
+    rule = doc["rules"][index]
+    assert rule["client"] is True and rule["from_shot"] == sid
+    public = library.public_rule(index, rule)
+    assert "client" not in public and set(public) == set(library.public_rule(0, {"note": "x"}))  # same shape
+    rule.update(status="active", applies_to="all", prompt_text="Keep the ZZ Test Northbank logo larger")
+    compiler.save_rules(doc)
+
+    website = build_spec({**DECORATED, "purpose": "website"})
+    wid = f"zz-test-{uuid.uuid4().hex[:8]}"
+    website["shot"]["shot_id"] = website["set"]["set_id"] = wid
+    before = _tracked_prompts()
+    try:
+        c = compile_spec(website)
+        assert "ZZ Test Northbank" in c.prompts["paragraph"] and c.client is True
+        md = write(c)
+        assert md == ROOT / "out" / "prompts" / f"{wid}.md" and md.is_file()
+        assert _tracked_prompts() == before
+    finally:
+        for folder in (ROOT / "out" / "prompts", ROOT / "prompts"):
+            for suffix in (".json", ".md"):
+                (folder / f"{wid}{suffix}").unlink(missing_ok=True)
+
+    # an older rule with no mark counts by its shot id; a rule from a website shot, or one switched off, does not
+    for older, expected in (({"from_shot": f"x-client-zz-test-x-0000-{wid}"}, True),
+                            ({"from_shot": "pullover-oversized-olive-380-packshot-front-1a2b3c4d"}, False),
+                            ({"from_shot": sid, "client": True, "status": "dismissed"}, False)):
+        compiler.save_rules({"rules": [{"status": "active", "applies_to": "all", "prompt_text": "Keep it neat",
+                                        **older}]})
+        assert compile_spec(website).client is expected, older

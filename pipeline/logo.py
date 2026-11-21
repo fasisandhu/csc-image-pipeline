@@ -24,7 +24,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import artwork, ledger
+from . import artwork, designs, ledger
 from .colour import de2000, hex_to_rgb, lab_to_srgb, robust_median_lab, srgb_to_lab
 from .compile import is_missing, load_json
 from .designs import design_for, is_client, is_raster, rgba_png
@@ -43,7 +43,7 @@ NOT_PASSED = "The logo on this image did not pass its check."
 RASTER_NEVER_PLACED = ("This logo is raster artwork; it is never placed from the file. "
                        "Ask the client for a vector file (SVG or PDF).")
 # A client logo is placed or cleared only once a person confirmed it (designs.design_for finds it).
-NOT_CONFIRMED = "This client logo isn't confirmed yet; confirm its text first."
+NOT_CONFIRMED = designs.NOT_CONFIRMED
 # A composite clears only as the shot's own design placed on a plain render (final review I1): never another design
 # (another client's, or an older upload of the same client), and never over an AI logo it may not fully cover.
 DIFFERENT_DESIGN = "This composite uses a different logo from the shot's own design."

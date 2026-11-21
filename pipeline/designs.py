@@ -16,6 +16,8 @@ CLIENTS_FOLDER = "clients"  # how the registry spells a client file: clients/<sl
 CLIENTS_DIR = ROOT / CLIENTS_FOLDER  # client artwork and its registry: git-ignored, never committed
 CLIENT_REGISTRY = CLIENTS_DIR / "designs.json"  # {"designs": [...]}; no file means no client logos yet
 CLIENT_ID_PREFIX = "client-"
+# A client logo is compiled, placed or cleared only once a person confirmed it (design_for finds it).
+NOT_CONFIRMED = "This client logo isn't confirmed yet; confirm its text first."
 # Reads and pipeline.clients' read-change-write take this one lock, so in this process a read never has the registry
 # open while a write replaces it (Windows refuses to replace a file another thread holds open).
 REGISTRY_LOCK = threading.RLock()

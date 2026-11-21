@@ -18,13 +18,16 @@ import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .designs import design_for, is_client, ref_png
+from .designs import design_for, is_client, is_raster, ref_png
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS_DIR = ROOT / "specs"                      # hand-written specs (tracked): never a client's
 PROMPTS_DIR = ROOT / "prompts"                  # compiled prompts (tracked)
 CLIENT_PROMPTS_DIR = ROOT / "out" / "prompts"   # a client shot's compiled prompts (git-ignored)
 CLIENT_SPEC_REFUSED = "A spec with a client logo belongs in out/specs/ (git-ignored), never specs/."
+# Raster artwork is never composited (CLAUDE.md: only from the real vector file), so it can't be left for later.
+RASTER_PLACEHOLDER = ("A raster client logo can't be placed later; it must be rendered and verified "
+                      "(generate_and_verify).")
 WORD_RANGE = (120, 220)
 # Rejection notes become rules here (finish.record_verdict); a person switches each on. Only status "active" rules
 # whose applies_to matches the shot ("all", "packshot" or "on_model", or the catalogue id) reach a prompt.
@@ -189,6 +192,8 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
     # --- decoration and labels -----------------------------------------------------------
     deco_text, has_logo = [], False
     for d in shot.get("decoration", []):
+        if d.get("render_mode") != "generate_and_verify" and is_raster(d.get("artwork") or ""):
+            raise CompileError(RASTER_PLACEHOLDER)
         place = cat["decoration_placements"].get(d["placement"])
         if place is None:
             raise CompileError(f"placement {d['placement']!r} not offered for {cat['id']}")

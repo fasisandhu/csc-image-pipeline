@@ -9,7 +9,7 @@ import json
 import re
 
 from .compile import REF_ROLES, ROOT, CompileError, compile_spec, is_missing, load_json, resolve_colour
-from .designs import design_for
+from .designs import all_designs, design_for
 
 NO_TEXT, NO_OTHER_TEXT = "text or logos", "any other text or logos"
 ANY_SHOULDER = "the shoulder seams"  # a recipe's style-neutral item, made exact by the catalogue's shoulder
@@ -163,11 +163,12 @@ def _words(text) -> int:
 def longest_answers() -> list[dict]:
     """Answers for the longest prompt of every recipe x catalogue x decoration (none, or each placement with a set
     maximum size) the dashboard offers. Every other choice is the one with the most words: cast description, palette
-    colour name, weight look, scene, design text and technique. A prompt's sections add up independently, so these are
-    the longest prompts there are (tests/test_specs.py checks this against every combination)."""
+    colour name, weight look, scene, design text (sample or confirmed client logo) and technique. A prompt's sections
+    add up independently, so these are the longest prompts there are (tests/test_specs.py checks this against every
+    combination)."""
     data = load_recipes()
     cast_kit, palette = load_json("brand/cast.json")["cast"], load_json("brand/palette.json")["colours"]
-    designs = load_json("brand/designs/designs.json")["designs"]
+    designs = all_designs()  # sample designs and confirmed client logos: a client's text counts too
     cast = max(cast_kit, key=lambda k: _words(cast_kit[k]["description"]))
     colour = max(palette, key=lambda k: _words(palette[k]["name"]))
     design = max(designs, key=lambda d: _words(d.get("text")))["id"]

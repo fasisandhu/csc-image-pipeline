@@ -7,7 +7,8 @@
 
 Verification never trusts the generator: text must match exactly, the outline must overlap the
 artwork, and ink colours must be close. Anything else is repaired once, then composited from the
-real file.
+real file, when that file is vector: raster artwork (a client's PNG or JPG, or an SVG or PDF with a
+picture inside) is never composited, and the shot goes to a person.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import argparse
 import io
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 import cv2
@@ -24,7 +26,7 @@ from PIL import Image
 from . import artwork, ledger
 from .colour import de2000, hex_to_rgb, lab_to_srgb, robust_median_lab, srgb_to_lab
 from .compile import is_missing, load_json
-from .designs import design_for, rgba_png
+from .designs import design_for, is_raster, rgba_png
 
 ROOT = ledger.ROOT
 PNG_DIR = ROOT / "brand" / "designs" / "png"
@@ -35,6 +37,10 @@ LINEAGE_STEPS = 20  # how far made_from_composite follows source links
 NOT_LOGGED = "This image is not in out/log.jsonl, so its logo cannot be cleared."
 NOT_CHECKED = "The logo on this image has not been checked."
 NOT_PASSED = "The logo on this image did not pass its check."
+# Raster artwork (a PNG or JPG, or an SVG or PDF with a picture inside) is never placed from the file: CLAUDE.md
+# composites only from the real vector file. composite refuses it, and a composite of it never clears the gate.
+RASTER_NEVER_PLACED = ("This logo is raster artwork; it is never placed from the file. "
+                       "Ask the client for a vector file (SVG or PDF).")
 
 
 class LogoError(ValueError):
@@ -67,7 +73,10 @@ def _chest_cm(spec: dict) -> float | None:
 # --- verification -------------------------------------------------------------------------
 
 def normalise_text(text: str) -> str:
-    return re.sub(r"[^A-Z0-9]", "", text.upper())
+    """Letters A-Z and digits only, upper case, accents folded first ("Café" reads as "CAFE"): case, spaces and
+    punctuation never fail a text check."""
+    folded = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return re.sub(r"[^A-Z0-9]", "", folded.upper())
 
 
 def outline_iou(crop_rgb: np.ndarray, art_alpha: np.ndarray) -> tuple[float, np.ndarray]:
@@ -182,19 +191,30 @@ def verify(image: Path) -> dict:
 
 # --- the logo gate (one rule for the studio and the CLI) ----------------------------------------------------------
 
-def made_from_composite(entry: dict | None) -> bool:
-    """Whether a render's pixels are the real artwork placed by `composite`: the composite itself, or a finish step
-    (colour correction, background clean-up) made from one. An AI redraw (a repair) is not, nor anything without a
-    source. Follows `source` links back through finish entries only, at most LINEAGE_STEPS."""
+def composite_of(entry: dict | None) -> dict | None:
+    """The composite entry a render's pixels come from: the composite itself, or the one a finish step (colour
+    correction, background clean-up) was made from. None for an AI redraw (a repair) or anything without a source.
+    Follows `source` links back through finish entries only, at most LINEAGE_STEPS."""
     for _ in range(LINEAGE_STEPS):
         if entry is None:
-            return False
+            return None
         if entry.get("op") == "composite":
-            return True
+            return entry
         if entry.get("phase") != "finish" or not entry.get("source"):
-            return False
+            return None
         entry = ledger.find(entry["source"])
-    return False
+    return None
+
+
+def made_from_composite(entry: dict | None) -> bool:
+    """Whether a render's pixels are the real artwork placed by `composite` (see composite_of)."""
+    return composite_of(entry) is not None
+
+
+def _raster_composite(composite_entry: dict, rendered: list[dict]) -> bool:
+    """Whether a composite placed raster artwork, or was made for a shot whose design is raster: neither clears."""
+    placed = (composite_entry.get("composite") or {}).get("artwork")
+    return bool(placed and is_raster(placed)) or any(is_raster(d.get("artwork") or "") for d in rendered)
 
 
 def _newest_check(image: str | Path) -> dict | None:
@@ -211,19 +231,21 @@ def _newest_check(image: str | Path) -> dict | None:
 
 
 def gate(image: str | Path, spec: dict) -> str | None:
-    """None when the image's logo may be approved or exported, else the reason (NOT_LOGGED, NOT_CHECKED, NOT_PASSED).
-    CLAUDE.md: every logo either passes verification or is composited from the real vector file. A shot with no
-    design the model renders has nothing to clear; a composite of the real artwork clears; anything else needs its
-    newest check to have found every rendered design with no reason code and with its size and ink measured (a check
-    from before verify failed an unmeasured part can show no code). Wrap several calls in ledger.snapshot()."""
+    """None when the image's logo may be approved or exported, else the reason (NOT_LOGGED, NOT_CHECKED, NOT_PASSED,
+    RASTER_NEVER_PLACED). CLAUDE.md: every logo either passes verification or is composited from the real vector
+    file. A shot with no design the model renders has nothing to clear; a composite of the real vector artwork
+    clears, and one of raster artwork never does; anything else needs its newest check to have found every rendered
+    design with no reason code and with its size and ink measured (a check from before verify failed an unmeasured
+    part can show no code). Wrap several calls in ledger.snapshot()."""
     rendered = rendered_decorations(spec)
     if not rendered:
         return None
     entry = ledger.find(image)
     if entry is None:
         return NOT_LOGGED
-    if made_from_composite(entry):
-        return None
+    placed = composite_of(entry)
+    if placed is not None:
+        return RASTER_NEVER_PLACED if _raster_composite(placed, rendered) else None
     check = _newest_check(image)
     if check is None:
         return NOT_CHECKED
@@ -318,9 +340,12 @@ def _bevel(alpha: np.ndarray) -> np.ndarray:
 def composite(image: Path, artwork: str, placement: str, size_cm: float, preset: str,
               geometry: dict | None = None) -> tuple[np.ndarray, dict]:
     """Place the real artwork on the garment: scale from size_cm, follow folds with a displacement
-    map from the fabric, carry the fabric's light and texture, then apply the decoration finish."""
+    map from the fabric, carry the fabric's light and texture, then apply the decoration finish.
+    Raster artwork is refused (LogoError) before anything is read or spent: it is never placed from the file."""
     from .qa import load_rgb
 
+    if is_raster(artwork):
+        raise LogoError(RASTER_NEVER_PLACED)
     p = PRESETS[preset]
     rgb = load_rgb(image).astype(np.float32)
     H, W = rgb.shape[:2]

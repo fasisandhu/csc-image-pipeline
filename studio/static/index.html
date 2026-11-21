@@ -184,15 +184,149 @@
               </div>
             </template>
 
-            <!-- design: tiles with the invented brand name -->
+            <!-- design: tiles with the invented brand name (or the client's name, for a confirmed client logo);
+                 a client mockup also gets the "Upload a logo" tile and its panel -->
             <template x-if="$store.studio.view(s) === 'design'">
-              <div class="row" role="group" :aria-labelledby="'sec-' + s.id">
-                <template x-for="o in s.options" :key="o.id">
-                  <button type="button" class="tile wide design" :disabled="o.disabled"
-                          :aria-pressed="String($store.studio.isOn(s, o))" @click="$store.studio.pick(s, o)">
-                    <b class="brand" x-text="o.label"></b>
-                    <small x-show="$store.studio.subLine(s, o)" :class="{why: o.disabled}" x-text="$store.studio.subLine(s, o)"></small>
-                  </button>
+              <div>
+                <div class="row" role="group" :aria-labelledby="'sec-' + s.id">
+                  <template x-for="o in s.options" :key="o.id">
+                    <button type="button" class="tile wide design" :disabled="o.disabled"
+                            :aria-pressed="String($store.studio.isOn(s, o))" @click="$store.studio.pick(s, o)">
+                      <b class="brand" x-text="o.label"></b>
+                      <small x-show="$store.studio.clientSub(o)" x-text="$store.studio.clientSub(o)"></small>
+                      <small x-show="$store.studio.subLine(s, o)" :class="{why: o.disabled}" x-text="$store.studio.subLine(s, o)"></small>
+                    </button>
+                  </template>
+                  <template x-if="$store.studio.answers.purpose === 'client'">
+                    <div class="up-wrap">
+                      <button type="button" class="tile wide design upload" id="upload-logo" aria-controls="upload-panel"
+                              :aria-expanded="String($store.studio.logos.open)" @click="$store.studio.toggleUploadPanel()">
+                        <b class="brand"><span aria-hidden="true">&#11014;</span> Upload a logo</b>
+                        <small>SVG, PDF or PNG</small>
+                        <small class="why" x-show="$store.studio.pendingText()" x-text="$store.studio.pendingText()"></small>
+                      </button>
+                      <button type="button" class="tip-btn up-tip-btn" x-show="$store.studio.logos.tip" aria-controls="upload-tip"
+                              :aria-expanded="String($store.studio.logos.tipOpen)" aria-label="More about uploading a logo"
+                              @click="$store.studio.toggleUploadTip()">?</button>
+                    </div>
+                  </template>
+                </div>
+
+                <!-- the upload panel: the client's name and file; then the logo card, to check the preview and
+                     confirm or correct the text the studio read. Every word here is shown as text, never as HTML -->
+                <template x-if="$store.studio.answers.purpose === 'client'">
+                  <div class="up">
+                    <p class="tip" id="upload-tip" x-show="$store.studio.logos.tipOpen" x-text="$store.studio.logos.tip"></p>
+                    <p class="rv-msg up-note" :class="{err: $store.studio.logos.note.err}" role="status" aria-live="polite"
+                       x-text="$store.studio.logos.note.text"></p>
+                    <div class="upload-panel" id="upload-panel" role="region" aria-labelledby="upload-title"
+                         x-show="$store.studio.logos.open">
+                      <h5 class="up-title" id="upload-title">Upload the client&rsquo;s logo</h5>
+                      <form class="up-form" @submit.prevent="$store.studio.uploadLogo()" :aria-busy="String($store.studio.logos.busy)">
+                        <label>Client name
+                          <input type="text" id="logo-client" maxlength="40" autocomplete="off" required
+                                 placeholder="As the client writes it" :disabled="$store.studio.logos.busy"
+                                 x-model="$store.studio.logos.client"></label>
+                        <label>Logo file
+                          <input type="file" id="logo-file" accept=".svg,.pdf,.png,.jpg,.jpeg" required
+                                 :disabled="$store.studio.logos.busy" @change="$store.studio.setLogoFile($event.target.files)"></label>
+                        <button type="submit" class="btn pri" :disabled="$store.studio.logos.busy">
+                          <span class="spin" x-show="$store.studio.logos.busy" aria-hidden="true"></span>
+                          <span x-text="$store.studio.logos.busy ? 'Reading the logo…' : 'Upload'"></span></button>
+                      </form>
+                      <p class="small" x-text="$store.studio.uploadLimits()"></p>
+                      <div role="status" aria-live="polite">
+                        <p class="small working" x-show="$store.studio.logos.busy"><span x-text="$store.studio.uploadStatus()"></span></p>
+                        <p class="up-err" x-show="$store.studio.logos.error" x-text="$store.studio.logos.error"></p>
+                      </div>
+                      <p class="small why" x-show="$store.studio.logos.listError" x-text="$store.studio.logos.listError"></p>
+
+                      <!-- uploads not confirmed yet (by either person): finish checking them here -->
+                      <div x-show="$store.studio.pendingLogos().length">
+                        <h6 class="up-sub" id="up-pending-title">Waiting for your check</h6>
+                        <ul class="recent up-pending" aria-labelledby="up-pending-title">
+                          <template x-for="l in $store.studio.pendingLogos()" :key="l.id">
+                            <li><button type="button" class="rj" :id="'logo-finish-' + l.id" :class="{cur: $store.studio.isCard(l)}"
+                                        :aria-current="$store.studio.isCard(l) ? 'true' : null" @click="$store.studio.openCard(l)">
+                              <span class="rj-th checker">
+                                <template x-for="f in $store.studio.logoPreview(l)" :key="f"><img x-bind="$store.studio.imgSrc(f)" alt=""></template>
+                              </span>
+                              <span class="rj-txt"><span class="rj-title" x-text="l.client"></span>
+                                <small x-text="$store.studio.logoMeta(l)"></small></span>
+                              <span class="spill s-running">Check and confirm</span>
+                            </button></li>
+                          </template>
+                        </ul>
+                      </div>
+
+                      <!-- the logo card -->
+                      <template x-for="l in $store.studio.logoCards()" :key="l.id">
+                        <form class="logo-card" aria-labelledby="logo-card-title" @submit.prevent="$store.studio.confirmLogo(l)">
+                          <div class="lc-head">
+                            <h5 id="logo-card-title" tabindex="-1" x-text="'Check the logo for ' + l.client"></h5>
+                            <span class="small" x-text="$store.studio.logoMeta(l)"></span>
+                          </div>
+                          <span class="raster-badge" x-show="l.raster">Raster artwork</span>
+                          <div class="lc-imgs">
+                            <figure class="lc-fig">
+                              <div class="lc-img checker">
+                                <template x-for="f in $store.studio.logoPreview(l)" :key="f">
+                                  <img x-bind="$store.studio.imgSrc(f)" :alt="'Preview of the logo for ' + l.client">
+                                </template>
+                                <span class="small" x-show="!$store.studio.logoPreview(l).length">No preview available.</span>
+                              </div>
+                              <figcaption class="small">What the studio will use</figcaption>
+                            </figure>
+                            <template x-if="l.source_type === 'pdf'">
+                              <figure class="lc-fig">
+                                <div class="lc-img page">
+                                  <template x-for="f in $store.studio.logoPage(l)" :key="f">
+                                    <img x-bind="$store.studio.imgSrc(f)" :alt="'Page 1 of the PDF for ' + l.client">
+                                  </template>
+                                  <span class="small" x-show="!$store.studio.logoPage(l).length">The PDF page can&rsquo;t be shown.</span>
+                                </div>
+                                <figcaption class="small">Page 1 of the PDF</figcaption>
+                              </figure>
+                            </template>
+                          </div>
+                          <template x-if="l.needs_preview_check">
+                            <label class="lc-check"><input type="checkbox" required :checked="$store.studio.logoEdit(l).matches"
+                                   :disabled="$store.studio.logos.confirming"
+                                   @change="$store.studio.setMatches(l, $event.target.checked)"> The preview matches the PDF</label>
+                          </template>
+
+                          <label class="lbl" for="logo-text">What the logo says</label>
+                          <input type="text" id="logo-text" maxlength="60" autocomplete="off" spellcheck="false" class="lc-in"
+                                 aria-describedby="logo-text-hint" :value="$store.studio.logoEdit(l).text"
+                                 :required="!$store.studio.logoEdit(l).noText"
+                                 :disabled="$store.studio.logoEdit(l).noText || $store.studio.logos.confirming"
+                                 @input="$store.studio.setLogoText(l, $event.target.value)">
+                          <label class="lc-check"><input type="checkbox" :checked="$store.studio.logoEdit(l).noText"
+                                 :disabled="$store.studio.logos.confirming"
+                                 @change="$store.studio.setNoText(l, $event.target.checked)"> This logo has no text</label>
+                          <p class="small why" x-show="$store.studio.logoNote(l)" x-text="$store.studio.logoNote(l)"></p>
+                          <p class="small" id="logo-text-hint">Every image&rsquo;s logo is checked against this text, letter for
+                            letter. Fix anything the studio read wrong.</p>
+
+                          <p class="small lc-inks" x-show="$store.studio.logoInks(l).length">Ink
+                            <template x-for="c in $store.studio.logoInks(l)" :key="c"><i class="fsw" :style="'background:' + c" :title="c"></i></template>
+                            <span x-text="$store.studio.logoTone(l)"></span></p>
+                          <ul class="notes" x-show="$store.studio.logoWarnings(l).length" aria-label="Notes about this file">
+                            <template x-for="(w, i) in $store.studio.logoWarnings(l)" :key="i"><li x-text="w"></li></template>
+                          </ul>
+                          <p class="small" x-show="$store.studio.sharpText(l)" x-text="$store.studio.sharpText(l)"></p>
+                          <p class="small why" x-show="$store.studio.productionText(l)" x-text="$store.studio.productionText(l)"></p>
+
+                          <div class="pair lc-btns">
+                            <button type="submit" class="btn pri" :disabled="$store.studio.logos.confirming"
+                                    x-text="$store.studio.logos.confirming ? 'Confirming…' : 'Confirm logo'"></button>
+                            <button type="button" class="btn" @click="$store.studio.closeCard()">Later</button>
+                          </div>
+                          <p class="rv-msg err" role="status" aria-live="polite" x-text="$store.studio.logos.cardMsg"></p>
+                        </form>
+                      </template>
+                    </div>
+                  </div>
                 </template>
               </div>
             </template>
@@ -316,6 +450,7 @@
               <div class="small tier" x-show="$store.studio.tierNote()" x-text="$store.studio.tierNote()"></div>
               <p class="small why" x-show="$store.studio.routeNote()" x-text="$store.studio.routeNote()"></p>
               <p class="small why" x-show="$store.studio.anchorNote()" x-text="$store.studio.anchorNote()"></p>
+              <p class="small why prod-note" x-show="$store.studio.productionNote()" x-text="$store.studio.productionNote()"></p>
               <ul class="notes" x-show="$store.studio.preview.warnings && $store.studio.preview.warnings.length"
                   aria-label="Notes about this image">
                 <template x-for="(w, i) in ($store.studio.preview.warnings || [])" :key="i"><li x-text="w"></li></template>

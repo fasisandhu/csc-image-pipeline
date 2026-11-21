@@ -209,6 +209,27 @@
     noFiles: 'No web sizes were made: the image is narrower than 400 px.',
     left: 'The image you had open is no longer approved (rejected since, or its file is gone), so it left the Library.',
   };
+  // client logos (plan 4): the design section's "Upload a logo" tile and panel, for client mockups only. The server
+  // reads the file and proposes its text; a person checks the preview and confirms or corrects the text. The client's
+  // name and the logo's text go to the upload and confirm routes only, and are never kept in the browser's storage.
+  const LOGO_TEXT_MAX = 60;  // pipeline.clients.TEXT_CHARS_MAX: the box stops there (the route takes 200, then refuses)
+  const MB = 1024 * 1024;
+  const SOURCE_WORDS = { svg: 'SVG', pdf: 'PDF', png: 'PNG or JPG' };
+  const LOGO_NOTES = {
+    list: "Couldn't load the client logos; check the studio is running.",
+    unreachable: "Couldn't reach the studio; check it is running, then try again.",
+    refused: "The studio couldn't take this file. Try again in a moment.",
+    noName: "Type the client's name.",
+    noFile: "Choose the client's logo file.",
+    reading: 'Reading the logo… a PDF can take up to a minute.',
+    previewFirst: 'Compare the two pictures, then tick “The preview matches the PDF”.',
+    textEmpty: 'Type what the logo says, or tick “This logo has no text”.',
+    textLong: 'Keep the logo text to 60 characters.',  // also the answer to the route's own 422 (no `error`)
+    confirmRefused: "The studio couldn't confirm this logo. Try again in a moment.",
+    picked: 'Confirmed and picked as the design: ',
+    listed: 'Confirmed. It is now among the designs above.',
+    notUsable: 'Confirmed, but it can’t be used with these choices: ',
+  };
 
   function plainObject(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -335,6 +356,10 @@
   // before an action's reply never puts back that rule's (or that export's) older state
   let rulesSeq = 0, rulesEpoch = 0, librarySeq = 0, libraryEpoch = 0, copyTimer = null;
   const rulesActed = new Map(), libraryActed = new Map();
+  // client logos: the same sequencing (a list sent before an upload or confirm never puts back that logo's older
+  // state). logoFile: the chosen file, kept outside the store (a store proxy of a File can't go into FormData)
+  let logosSeq = 0, logosEpoch = 0, logoFile = null;
+  const logosActed = new Map();
 
   function busyReview(it) {
     return BUSY_REVIEW.has(it.review) || (Array.isArray(it.steps) && it.steps.some(s => BUSY_STEP.has(s.status)));
@@ -487,6 +512,14 @@
       library: { items: [], facets: {}, loaded: false, error: '', filters: { style: '', colour: '', technique: '',
                  placement: '', model: '', kind: '' }, selected: null, busy: null, msg: null, copied: null,
                  promptOpen: false, broken: {}, announce: '', note: '' },
+      // logos: client logos from /api/clients/logos (newest first) and the upload panel's own state.
+      // open: the panel; client / fileName: the form; busy: the upload in flight; error: its answer (the server's words);
+      // card: the id of the logo being checked; edits: {id: {text, noText, matches}} what the person set on its card;
+      // notes: {id: text_note} from its upload; confirming: the confirm in flight; cardMsg: its answer;
+      // note: {text, err} the last outcome, shown under the tiles (the panel closes after a confirm)
+      logos: { items: [], tip: '', production: '', maxMb: 0, loaded: false, listError: '', open: false, tipOpen: false,
+               client: '', fileName: '', busy: false, error: '', card: null, edits: {}, notes: {}, confirming: false,
+               cardMsg: '', note: { text: '', err: false } },
 
       init() {
         this.refreshBudget();
@@ -500,6 +533,7 @@
         this.loadJobs();
         this.loadReviews();  // the Review tab's count; checks still running are followed from here
         this.loadRules();  // the Review tab's rules badge
+        this.loadLogos();  // the upload tile's tip, and any upload still waiting for its check
         // polling pauses while the browser tab is hidden and catches up when it is shown again
         document.addEventListener('visibilitychange', () => {
           if (document.hidden) { clearTimeout(reviewTimer); reviewTimer = null; }
@@ -864,6 +898,9 @@
         if (o.disabled) return o.reason;
         return HIDE_SUB.has(s.id) ? '' : o.sub;
       },
+      clientSub(o) {  // a greyed client logo keeps its own line ("client logo, raster artwork") above the reason
+        return o.disabled && String(o.id).startsWith('client-') && o.sub ? o.sub : '';
+      },
 
       // colour: palette swatches plus a custom name and hex
       swatch(o) { return HEX_RE.test(o.sub) ? o.sub : 'transparent'; },
@@ -1101,6 +1138,10 @@
       anchorNote() {
         return this.preview && this.preview.needs_anchor
           ? 'This colour has no approved reference packshot yet; you will be asked to make it first.' : '';
+      },
+      productionNote() {  // a client logo's shot: the factory's limits are not recorded yet (the server's words)
+        const n = this.preview && this.preview.production_note;
+        return typeof n === 'string' ? n : '';
       },
       togglePromptBox() { this.ui.promptOpen = !this.ui.promptOpen; },
 
@@ -2153,6 +2194,229 @@
         const c = this.library.copied;
         if (!c || c.id !== it.id || c.field !== field) return 'Copy';
         return c.ok ? 'Copied ✓' : 'Press Ctrl+C';
+      },
+
+      // --- client logos: the upload tile and panel (design section, client mockups only) -------------------
+      async loadLogos() {
+        const seq = ++logosSeq, since = logosEpoch;
+        let res;
+        try {
+          res = await api('/api/clients/logos');
+        } catch (e) {
+          if (seq === logosSeq) this.logos.listError = LOGO_NOTES.list;
+          return;
+        }
+        if (seq !== logosSeq) return;  // a newer list is on its way
+        const old = new Map(this.logos.items.map(l => [l.id, l]));
+        const acted = id => (logosActed.get(id) || 0) > since && old.has(id);
+        const items = (Array.isArray(res.logos) ? res.logos : []).filter(l => l && typeof l.id === 'string' && l.id)
+          .map(l => (acted(l.id) ? old.get(l.id) : l));
+        for (const l of old.values()) {  // an upload answered after this list was sent is not in it yet: kept
+          if (acted(l.id) && !items.some(x => x.id === l.id)) items.unshift(l);
+        }
+        const limits = plainObject(res.limits);
+        Object.assign(this.logos, {
+          items, loaded: true, listError: '',
+          tip: typeof res.tip === 'string' ? res.tip : '',
+          production: typeof res.production === 'string' ? res.production : '',
+          maxMb: Number(limits.max_mb) > 0 ? Number(limits.max_mb) : 0,
+        });
+        if (this.logos.card !== null && !this.logoCard()) this.logos.card = null;  // confirmed or gone meanwhile
+      },
+      putLogo(logo) {  // an upload's or a confirm's reply replaces that logo
+        logosActed.set(logo.id, ++logosEpoch);
+        const i = this.logos.items.findIndex(l => l.id === logo.id);
+        if (i >= 0) this.logos.items.splice(i, 1, logo);
+        else this.logos.items.unshift(logo);
+      },
+      pendingLogos() { return this.logos.items.filter(l => l.status !== 'confirmed'); },
+      pendingText() {
+        const n = this.pendingLogos().length;
+        return n ? n + (n === 1 ? ' upload waits' : ' uploads wait') + ' for your check' : '';
+      },
+      toggleUploadPanel() {
+        this.touch('design');
+        const L = this.logos;
+        L.open = !L.open;
+        L.note = { text: '', err: false };
+        if (!L.open) {
+          window.Alpine.nextTick(() => { const b = document.getElementById('upload-logo'); if (b) b.focus(); });
+          return;
+        }
+        this.loadLogos();  // uploads still waiting for their check, from either person
+        window.Alpine.nextTick(() => {
+          const el = document.getElementById(this.logoCard() ? 'logo-card-title' : 'logo-client');
+          if (el) el.focus();
+        });
+      },
+      toggleUploadTip() { this.logos.tipOpen = !this.logos.tipOpen; },
+      uploadLimits() {
+        const n = this.logos.maxMb;
+        return (n ? 'Up to ' + n + ' MB. ' : '') + 'A vector file (SVG or PDF) is best.';
+      },
+      setLogoFile(files) {
+        logoFile = files && files.length ? files[0] : null;
+        Object.assign(this.logos, { fileName: logoFile ? String(logoFile.name || '') : '', error: '' });
+      },
+      async uploadLogo() {  // one upload at a time: the form is disabled until it is answered
+        const L = this.logos;
+        if (L.busy) return null;
+        this.touch('design');
+        const client = L.client.trim();
+        if (!client) { L.error = LOGO_NOTES.noName; return null; }
+        if (!logoFile) { L.error = LOGO_NOTES.noFile; return null; }
+        if (L.maxMb && logoFile.size > L.maxMb * MB) {  // never sent: the same words the server would answer with
+          L.error = 'This file is over ' + L.maxMb + ' MB. Ask the client for a smaller file or a vector file.';
+          return null;
+        }
+        const formData = new FormData();
+        formData.append('file', logoFile, logoFile.name);
+        formData.append('client', client);
+        Object.assign(L, { busy: true, error: '', note: { text: '', err: false } });
+        let res, data;
+        try {
+          res = await fetch('/api/clients/logos', {method: 'POST', body: formData});
+          data = plainObject(await res.json().catch(() => null));
+        } catch (e) {
+          L.error = LOGO_NOTES.unreachable;
+          return null;
+        } finally {
+          L.busy = false;
+        }
+        const logo = plainObject(data.logo);
+        if (res.status === 201 && typeof logo.id === 'string' && logo.id) {
+          this.putLogo(logo);
+          L.notes[logo.id] = typeof data.text_note === 'string' ? data.text_note : '';
+          logoFile = null;
+          L.fileName = '';
+          const input = document.getElementById('logo-file');
+          if (input) input.value = '';
+          this.openCard(logo);
+          return logo;
+        }
+        // 413 too big, 422 the artwork or the name, 400 a broken form, 403 another site: the server's words, as is
+        L.error = typeof data.error === 'string' && data.error.trim() ? data.error : LOGO_NOTES.refused;
+        return null;
+      },
+      uploadStatus() { return this.logos.busy ? LOGO_NOTES.reading : ''; },
+
+      // the logo card: its preview (and the PDF's page), the text to confirm, its warnings and notes
+      logoCard() {
+        const id = this.logos.card;
+        return id === null ? null : this.logos.items.find(l => l.id === id && l.status !== 'confirmed') || null;
+      },
+      logoCards() { const l = this.logoCard(); return l ? [l] : []; },  // x-for over it names the logo
+      isCard(l) { return this.logos.card === l.id; },
+      openCard(l) {
+        const L = this.logos;
+        if (!L.edits[l.id]) {
+          L.edits[l.id] = { text: String(l.proposed_text || '').slice(0, LOGO_TEXT_MAX), noText: false, matches: false };
+        }
+        Object.assign(L, { card: l.id, cardMsg: '' });
+        window.Alpine.nextTick(() => {
+          const h = document.getElementById('logo-card-title');
+          if (!h) return;
+          h.scrollIntoView({ behavior: scrollMode(), block: 'nearest' });
+          h.focus({ preventScroll: true });
+        });
+      },
+      closeCard() {  // "Later": the upload stays in "Waiting for your check"
+        const id = this.logos.card;
+        Object.assign(this.logos, { card: null, cardMsg: '' });
+        window.Alpine.nextTick(() => {
+          const b = document.getElementById('logo-finish-' + id) || document.getElementById('logo-client');
+          if (b) b.focus();
+        });
+      },
+      logoEdit(l) { return this.logos.edits[l.id] || { text: '', noText: false, matches: false }; },
+      setLogoText(l, v) {
+        const e = this.logos.edits[l.id];
+        if (e) e.text = String(v).slice(0, LOGO_TEXT_MAX);
+        this.logos.cardMsg = '';
+      },
+      setNoText(l, on) {  // "This logo has no text" empties and locks the box, so the two never disagree
+        const e = this.logos.edits[l.id];
+        if (!e) return;
+        e.noText = !!on;
+        e.text = on ? '' : String(l.proposed_text || '').slice(0, LOGO_TEXT_MAX);
+        this.logos.cardMsg = '';
+      },
+      setMatches(l, on) {
+        const e = this.logos.edits[l.id];
+        if (e) e.matches = !!on;
+        this.logos.cardMsg = '';
+      },
+      logoNote(l) { const n = this.logos.notes[l.id]; return typeof n === 'string' ? n : ''; },
+      logoMeta(l) {
+        return [SOURCE_WORDS[l.source_type] || '', l.raster ? 'raster artwork' : '', clockText(l.uploaded_at)]
+          .filter(Boolean).join(' · ');
+      },
+      logoPreview(l) { return typeof l.preview === 'string' && l.preview ? [l.preview] : []; },  // keyed: x-bind binds once
+      logoPage(l) { return typeof l.pdf_page === 'string' && l.pdf_page ? [l.pdf_page] : []; },
+      logoInks(l) { return (Array.isArray(l.colours) ? l.colours : []).filter(c => HEX_RE.test(c)); },
+      logoTone(l) { return l.for_garments === 'dark' || l.for_garments === 'light' ? 'for ' + l.for_garments + ' garments' : ''; },
+      logoWarnings(l) { return (Array.isArray(l.warnings) ? l.warnings : []).filter(w => typeof w === 'string' && w); },
+      sharpText(l) {
+        const cm = Number(l.sharp_up_to_cm);
+        return l.raster && l.sharp_up_to_cm !== null && Number.isFinite(cm) && cm > 0 ? 'Sharp up to about ' + cm + ' cm wide' : '';
+      },
+      productionText(l) { return typeof l.production === 'string' && l.production ? l.production : this.logos.production; },
+      async confirmLogo(l) {  // POST its confirm; then the new design option is picked in the design section
+        const L = this.logos, e = this.logoEdit(l);
+        if (L.confirming) return null;
+        const text = e.noText ? '' : e.text.trim();
+        if (l.needs_preview_check && !e.matches) { L.cardMsg = LOGO_NOTES.previewFirst; return null; }
+        if (!e.noText && !text) { L.cardMsg = LOGO_NOTES.textEmpty; return null; }
+        if (text.length > LOGO_TEXT_MAX) { L.cardMsg = LOGO_NOTES.textLong; return null; }
+        Object.assign(L, { confirming: true, cardMsg: '' });
+        let res, data;
+        try {
+          res = await fetch('/api/clients/logos/' + encodeURIComponent(l.id) + '/confirm',
+                            post({ text, no_text: !!e.noText, preview_matches: !!e.matches }));
+          data = plainObject(await res.json().catch(() => null));
+        } catch (err) {
+          L.cardMsg = LOGO_NOTES.unreachable;
+          return null;
+        } finally {
+          L.confirming = false;
+        }
+        const logo = plainObject(data.logo);
+        if (res.ok && logo.id === l.id) {
+          this.putLogo(logo);
+          delete L.edits[l.id];
+          delete L.notes[l.id];
+          L.card = null;
+          await this.useLogo(logo);
+          return logo;
+        }
+        const said = typeof data.error === 'string' && data.error.trim() ? data.error : '';
+        // a 422 without the server's words is the route's own length limit: never its raw details
+        const text422 = res.status === 422 && !said ? LOGO_NOTES.textLong : '';
+        if (res.status === 409 || res.status === 404) {  // confirmed by someone else meanwhile, or gone
+          Object.assign(L, { card: null, cardMsg: '', note: { text: said || LOGO_NOTES.confirmRefused, err: true } });
+          this.loadLogos();
+          this.loadQuestions();
+          window.Alpine.nextTick(() => { const b = document.getElementById('upload-logo'); if (b) b.focus(); });
+          return null;
+        }
+        L.cardMsg = text422 || said || LOGO_NOTES.confirmRefused;
+        return null;
+      },
+      async useLogo(logo) {  // the options again (the new logo among them), then it is picked if these choices allow it
+        const L = this.logos;
+        await this.loadQuestions();
+        const s = this.sections.find(x => x.id === 'design' && x.visible);
+        const o = s ? s.options.find(x => x.id === logo.id) : null;
+        L.open = false;
+        if (o && !o.disabled) {
+          this.pick(s, o);
+          L.note = { text: LOGO_NOTES.picked + String(logo.client || '') + '.', err: false };
+          window.Alpine.nextTick(() => this.focusChoice('design', null));
+          return;
+        }
+        L.note = o ? { text: LOGO_NOTES.notUsable + String(o.reason || '') + '.', err: true }
+          : { text: LOGO_NOTES.listed, err: false };
+        window.Alpine.nextTick(() => { const b = document.getElementById('upload-logo'); if (b) b.focus(); });
       },
     };
   }

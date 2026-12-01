@@ -846,3 +846,30 @@ def test_size_and_text_fault_still_repairs_first(env):
     jid = make_final(LOGO_SID)
     drain(Worker(db.connect, runner=env.runner))
     assert [k for k, _ in kinds(jid)][:2] == ["check", "repair"] and len(env.repairs) == 1
+
+
+@pytest.mark.parametrize("reason", ["raster", "live text"])
+def test_size_only_logo_fault_that_cant_be_placed_from_the_file_still_repairs(env, monkeypatch, reason):
+    """A raster logo (PNG, JPG, a picture inside a file) or one with live text is never placed from the file, so a
+    size-only fault keeps its AI repair instead of going to a person."""
+    approved_anchor(env)
+    if reason == "raster":
+        monkeypatch.setattr(worker_mod, "is_raster", lambda artwork: True)
+    else:
+        monkeypatch.setattr(worker_mod.logo, "placement_refusal", lambda artwork: "live text: never placed")
+    env.script = [{"logo": LOGO_SIZE}]
+    jid = make_final(LOGO_SID)
+    drain(Worker(db.connect, runner=env.runner))
+    assert [k for k, _ in kinds(jid)][:2] == ["check", "repair"] and env.composites == []
+    assert env.repairs[0]["extra"]["reason_code"] == "logo_size"
+
+
+def test_unmeasured_logo_size_is_placed_too(env):
+    """A size the check couldn't measure also gives logo_size: the real artwork is placed at its exact size."""
+    approved_anchor(env)
+    unmeasured = {"result": "fail", "decorations": [{"placement": "centre chest", "found": True,
+                                                     "codes": ["logo_size"], "unmeasured": ["size"]}]}
+    env.script = [{"logo": unmeasured}]
+    jid = make_final(LOGO_SID)
+    drain(Worker(db.connect, runner=env.runner))
+    assert [k for k, _ in kinds(jid)] == ["check", "composite", "check"] and env.repairs == []

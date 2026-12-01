@@ -19,7 +19,7 @@ The results show beside the image: ✓ passed, ✗ a problem, ↻ fixed automati
 - **A detail wrong** (drawcords, cuffs, pocket, hood, hands, stray text): repaired one change at a time, up to {{limits.repairs_per_render}} repairs per image. After that, Studio makes a new image.
 - **Something a repair can't fix** (colour far off, fabric too thin for its weight, framing): a new image, up to {{limits.regenerations_per_shot}} new images per shot.
 - **Logo wrong:** one repair. If it still fails, the real artwork is placed on the approved reference packshot, but only for a front packshot with a chest logo; otherwise it waits for you.
-- **Logo only the wrong size:** when it can be placed (a vector logo on a front packshot with a chest logo and an approved reference packshot), the real artwork is placed straight away, with no repair first.
+- **Logo only the wrong size** (or its size couldn't be measured): when it can be placed (a vector logo on a front packshot with a chest logo and an approved reference packshot), the real artwork is placed straight away, with no repair first.
 - **Face:** until the model has an approved reference photo, Studio cannot check the face. Its line shows ? Not checked, any other fixes still run, and then the image waits for you to look at the face. Until then, Studio never makes a new image because of the face.
 
 Every fix is checked again. The card shows the spend so far and the repairs and new images left. Open **Show what ran automatically** to see each step and its cost. Before **Approve & create**, the cost card showed the most it could cost: about that amount at most, plus a few cents for the checks.

@@ -613,6 +613,22 @@ The website facts were read from the raw HTML of `https://cutsewclub.com/product
 
 ### Task 6: New catalogue data: boxy hoodie, three tees, three jackets
 
+> **Amendment (owner, 2026-12-02): add sportswear jerseys in this task.** A fourth new kind, `jersey`, with three styles from cutsewclub.com's sportswear page:
+> - **soccer jersey**: sublimated;
+> - **rugby jersey**: knit or sublimated polyester, cotton-twill collar;
+> - **basketball jersey**: mesh, sleeveless.
+>
+> Use only the site's words; everything else stays TODO `_confirm`.
+> - Jerseys are tops, so the chest logo scale and the shared placements work as for tees. The basketball jersey has no sleeves, so it gets no sleeve placement.
+> - The `jersey` kind entry needs its own:
+>   - checklist items and repair codes (collar shape, panel or mesh texture where the site states it; no hood, drawcord or kangaroo pocket);
+>   - recipe parts;
+>   - negatives;
+>   - segmentation wording;
+>   - a drawing in Task 8.
+> - Team names and numbers are not on the site, so they are out of scope.
+> - Jersey shorts and full kits stay in plan 6 with the other bottoms and sets.
+
 **Files:**
 - Create:
   - `catalogue/pullover-boxy.json`, `tee-boxy.json`, `tee-graphic.json`, `tee-long-sleeve.json`, `jacket-varsity.json`, `jacket-work.json`, `jacket-bomber.json`;
@@ -751,6 +767,8 @@ The website facts were read from the raw HTML of `https://cutsewclub.com/product
 
 ### Task 7: Puff print and sublimation
 
+> **Amendment (owner, 2026-12-02):** sublimation is allowed on the three jerseys as well as the three tees. It is still never composited. Puff print applies to jerseys as to every style.
+
 **Files:**
 - Create: `brand/techniques.json`, `tests/test_techniques.py`.
 - Modify:
@@ -816,6 +834,8 @@ The website facts were read from the raw HTML of `https://cutsewclub.com/product
 - [ ] **Step 5: Commit.** `feat: puff print (raised ink, own preset) and sublimation (tees, never composited)`.
 
 ### Task 8: Page drawings and builder copy; guide, skills, plugin.json and CLAUDE.md
+
+> **Amendment (owner, 2026-12-02):** add a jersey drawing, and mention sportswear jerseys wherever the copy lists the garment kinds.
 
 **Files:**
 - Modify:
@@ -938,7 +958,7 @@ The website facts were read from the raw HTML of `https://cutsewclub.com/product
 
 ## Out of scope (later plans)
 
-- **Plan 6:** bottoms (wide-leg sweatpants, parachute cargos, carpenter pants, mesh, fleece and nylon cargo shorts) and sets (retro nylon, tricot and fleece tracksuits; soccer, rugby and basketball kits). They need waist and leg logo geometry and their own `logo.scale_measure`.
+- **Plan 6:** bottoms (wide-leg sweatpants, parachute cargos, carpenter pants, mesh, fleece and nylon cargo shorts) and sets (retro nylon, tricot and fleece tracksuits; soccer, rugby and basketball kits — their jerseys are in plan 5, their shorts and full kits here). They need waist and leg logo geometry and their own `logo.scale_measure`.
 - **Washes and two-colour garments:** garment-dyed and vintage washed hoodies, the graphic tee's vintage wash, garment-dyed jersey, the varsity's contrast sleeves. Colour QA needs more than one hex.
 - **The jackets page's Coach jacket** (no description on the site); tonal embroidery as a named technique; lining choice (lined or unlined).
 - **Factory confirmations:** tee GSM; jacket fits, shoulders, closures and collars; every TODO max size; chest widths per style.

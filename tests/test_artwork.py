@@ -411,11 +411,20 @@ def test_transparent_svg_is_cropped_to_its_ink(tmp_path):
 
 
 def test_svg_that_crashes_the_renderer_is_refused(tmp_path):
-    """A 150-step <use> chain overflows resvg's stack. It renders in a child process, so only that child dies."""
-    chain = "".join(f'<g id="u{i}"><use href="#u{i - 1}"/></g>' for i in range(1, 150))
+    """A 500-step <use> chain: on Windows it overflows resvg's stack (150 steps already did), on macOS resvg stops at
+    its own node limit. Either way it runs in a child process, so only that child fails and the answer is BAD_SVG."""
+    chain = "".join(f'<g id="u{i}"><use href="#u{i - 1}"/></g>' for i in range(1, 500))
     svg = tmp_path / "chain.svg"
-    svg.write_text(HEAD + f'<defs><rect id="u0" width="5" height="5"/>{chain}</defs><use href="#u149"/></svg>',
+    svg.write_text(HEAD + f'<defs><rect id="u0" width="5" height="5"/>{chain}</defs><use href="#u499"/></svg>',
                    encoding="utf-8")
+    refused(BAD_SVG, rasterize_svg, svg)
+
+
+def test_a_renderer_crash_is_a_plain_refusal(tmp_path, monkeypatch):
+    """Whatever kills the render child (a stack overflow, a signal), the parent survives and says BAD_SVG."""
+    monkeypatch.setattr(artwork, "_RENDER_CHILD", "import os\nsys.stdin.buffer.read()\nos.abort()\n")
+    svg = tmp_path / "dot.svg"
+    svg.write_text(f'<svg xmlns="{SVG_NS}" width="10" height="10"><circle cx="5" cy="5" r="3"/></svg>', encoding="utf-8")
     refused(BAD_SVG, rasterize_svg, svg)
 
 
@@ -442,14 +451,165 @@ def test_children_never_get_the_keys(tmp_path, monkeypatch):
         assert not set(KEY_NAMES) & set(env) and "sentinel-not-a-key" not in env.values()
 
 
+TOUCH_OVER_CAP = ("over = (int(sys.argv[1]) + 256) * 1024 * 1024\nblock = bytearray(over)\n"
+                  "block[::4096] = b'\\x01' * len(range(0, over, 4096))\nout.write(b'allocated')\nout.flush()\n")
+
+
+def killed_at_mb(err: bytes) -> int:
+    """The supervisor's own report of the footprint it killed the child at (macOS)."""
+    found = re.search(rb"memory watch: killed at (\d+) MB", err)
+    assert found, err[-300:]
+    return int(found.group(1))
+
+
 def test_child_memory_is_capped():
-    """Each child runs in a Windows job object (RLIMIT_AS elsewhere) capped at CHILD_MEMORY_MB."""
-    over = (artwork.CHILD_MEMORY_MB + 64) * 1024 * 1024
-    run = artwork._run_child(f"try:\n    block = bytearray({over})\nexcept MemoryError:\n    out.write(b'capped')\n"
-                             "out.flush()\n", [], b"", 30)
-    assert bytes(run.out) == b"capped"
-    run = artwork._run_child("block = bytearray(64 * 1024 * 1024)\nout.write(b'fine')\nout.flush()\n", [], b"", 30)
-    assert bytes(run.out) == b"fine"
+    """Each child is capped at CHILD_MEMORY_MB: a Windows job object or RLIMIT_AS refuses the allocation (MemoryError),
+    and on macOS the supervisor kills it past the cap. The pages are touched, because macOS commits a large zeroed
+    buffer only as it is written. Either way the child never finishes and the parent reads it as out of memory."""
+    run = artwork._run_child(TOUCH_OVER_CAP, [str(artwork.CHILD_MEMORY_MB)], b"", 60)
+    assert bytes(run.out) != b"allocated" and run.returncode != 0 and run.out_of_memory()
+    if sys.platform == "darwin":
+        assert run.memory_killed and killed_at_mb(run.err) <= artwork.CHILD_MEMORY_MB + 200
+    run = artwork._run_child("block = bytearray(64 * 1024 * 1024)\nblock[::4096] = b'\\x01' * (16 * 1024)\n"
+                             "out.write(b'fine')\nout.flush()\n", [], b"", 30)
+    assert bytes(run.out) == b"fine" and not run.out_of_memory() and not run.memory_killed
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the memory supervisor runs only on macOS")
+def test_macos_cap_holds_while_the_studio_is_busy():
+    """The supervisor is its own process: a parent thread holding the GIL (here, sorting millions of floats) can't
+    stall its checks, so the child is still stopped near the cap. A watcher thread in the studio let it reach 3 GB."""
+    import random
+    import threading as _threading
+    done = _threading.Event()
+
+    def hog():
+        values = [random.random() for _ in range(3_000_000)]
+        while not done.is_set():
+            sorted(values)
+
+    busy = _threading.Thread(target=hog, daemon=True)
+    busy.start()
+    try:
+        run = artwork._run_child(TOUCH_OVER_CAP.replace("+ 256", "+ 2048"), [str(artwork.CHILD_MEMORY_MB)], b"", 120)
+    finally:
+        done.set()
+        busy.join()
+    assert run.memory_killed and killed_at_mb(run.err) <= artwork.CHILD_MEMORY_MB + 200
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the memory supervisor runs only on macOS")
+def test_macos_child_whose_memory_cannot_be_read_never_gets_the_file(monkeypatch, tmp_path):
+    """No footprint reading means no cap: the child is killed before the file is written to it, promptly, and the
+    parent reports it like a crash (BAD_PDF, BAD_SVG), never as out of memory."""
+    monkeypatch.setattr(artwork, "LIBPROC_PATH", str(tmp_path / "no-such-libproc.dylib"))
+    started = time.perf_counter()
+    run = artwork._run_child("data = sys.stdin.buffer.read()\nout.write(b'got %d' % len(data))\nout.flush()\n",
+                             [], b"x" * 1000, 30)
+    assert time.perf_counter() - started < 10
+    assert run.uncapped and bytes(run.out) == b"" and run.returncode != 0 and not run.out_of_memory()
+    assert b"the file was not sent" in run.err
+    refused(BAD_PDF, read_pdf, vector_pdf())
+    svg = tmp_path / "dot.svg"
+    svg.write_text(f'<svg xmlns="{SVG_NS}" width="10" height="10"><circle cx="5" cy="5" r="3"/></svg>', encoding="utf-8")
+    refused(BAD_SVG, rasterize_svg, svg)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the memory supervisor runs only on macOS")
+def test_macos_supervisor_failure_mid_run_stops_the_child(monkeypatch):
+    """Anything going wrong in the supervisor after the first reading (here a poll interval it can't sleep) kills the
+    child: the run is a crash, never accepted, and it ends promptly instead of waiting for the child."""
+    monkeypatch.setattr(artwork, "MEMORY_POLL_S", float("nan"))
+    started = time.perf_counter()
+    run = artwork._run_child("import time\nsys.stdin.buffer.read()\ntime.sleep(5)\nout.write(b'done')\nout.flush()\n",
+                             [], b"file", 30)
+    assert time.perf_counter() - started < 4
+    assert run.uncapped and b"done" not in bytes(run.out) and run.returncode != 0 and not run.out_of_memory()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="checks the pid with a POSIX signal 0")
+@pytest.mark.parametrize("ending", ["timeout", "overflow"])
+def test_no_child_outlives_a_timeout_or_an_overflow(ending, monkeypatch, tmp_path):
+    """The parent's kill takes the whole group: on macOS the supervisor and its child, never only the supervisor."""
+    import os
+    pid_file = tmp_path / "pid"
+    code = ("import os, time\nopen(sys.argv[1], 'w').write(str(os.getpid()))\nsys.stdin.buffer.read()\n"
+            "out.write(b'x' * 100)\nout.flush()\ntime.sleep(30)\n")
+    started = time.perf_counter()
+    if ending == "timeout":
+        with pytest.raises(subprocess.TimeoutExpired):
+            artwork._run_child(code, [str(pid_file)], b"", 3)
+    else:
+        monkeypatch.setattr(artwork, "_reply_cap", lambda: 10)
+        run = artwork._run_child(code, [str(pid_file)], b"", 30)
+        assert run.overflow
+    # a surviving child would hold the reply pipes open for its 30 s sleep, so the call itself would take that long
+    assert time.perf_counter() - started < 8
+    pid = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"child {pid} still running after the parent's kill")
+
+
+def test_the_child_itself_gets_no_keys(monkeypatch):
+    """The child's own environment, not just what the parent passed on: on macOS the child inherits the supervisor's,
+    which is the same filtered set."""
+    for name in KEY_NAMES + ("STUDIO_OWNER_CLAUDE_OAUTH_TOKEN",):
+        monkeypatch.setenv(name, "sentinel-not-a-key")
+    run = artwork._run_child("import json, os\nout.write(json.dumps(dict(os.environ)).encode())\nout.flush()\n",
+                             [], b"", 30)
+    import json
+    env = json.loads(bytes(run.out))
+    assert not set(KEY_NAMES) & set(env) and "sentinel-not-a-key" not in env.values()
+    assert not any(k.startswith("STUDIO_") for k in env)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="libproc is macOS")
+def test_macos_footprint_reads_a_real_process(tmp_path):
+    import os
+    from pipeline import _supervise
+    lib = _supervise.load(artwork.LIBPROC_PATH)
+    assert lib is not None and _supervise.footprint(os.getpid(), lib) > 0
+    assert _supervise.footprint(2 ** 22 + 12345, lib) is None  # no such process
+    assert _supervise.load(str(tmp_path / "none.dylib")) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the memory supervisor runs only on macOS")
+def test_macos_supervisor_has_its_own_deadline(tmp_path):
+    """If the studio dies mid-run nobody enforces its timeout, so the supervisor stops the child at its own deadline
+    (the timeout plus SUPERVISOR_GRACE_S; here a negative timeout leaves one second)."""
+    marker = tmp_path / "done"
+    code = "import time\nsys.stdin.buffer.read()\ntime.sleep(20)\nopen(sys.argv[1], 'w').write('done')\n"
+    cmd = artwork._child_command(code, [str(marker)], 1 - artwork.SUPERVISOR_GRACE_S)
+    started = time.perf_counter()
+    proc = subprocess.run(cmd, input=b"", capture_output=True, timeout=30)
+    from pipeline import _supervise
+    assert proc.returncode == _supervise.UNWATCHABLE and time.perf_counter() - started < 6 and not marker.exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the memory supervisor runs only on macOS")
+def test_macos_supervisor_starts_nothing_without_its_parent(tmp_path):
+    """Started by anyone but the studio that asked (here the parent pid is wrong), it starts no child at all."""
+    import os
+    marker = tmp_path / "ran"
+    cmd = artwork._child_command("open(sys.argv[1], 'w').write('ran')\n", [str(marker)], 10)
+    parent_at = cmd.index(str(os.getpid()))
+    cmd[parent_at] = "1"
+    proc = subprocess.run(cmd, input=b"", capture_output=True, timeout=30)
+    from pipeline import _supervise
+    assert proc.returncode == _supervise.UNWATCHABLE and b"parent gone before start" in proc.stderr
+    assert not marker.exists()
+
+
+def test_child_exit_codes_pass_through():
+    """A child's own exit code reaches the parent unchanged (on macOS through the supervisor)."""
+    run = artwork._run_child("sys.exit(3)\n", [], b"", 30)
+    assert run.returncode == 3 and not run.memory_killed and not run.uncapped
 
 
 def test_filter_bomb_svg_hits_the_cap_not_the_machine(tmp_path):

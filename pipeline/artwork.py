@@ -4,8 +4,11 @@ Uploads are untrusted client files, and nothing here reads anything outside the 
 - the type comes from the file's first bytes, and its name must agree;
 - SVG is sanitised in pipeline._intake: no DTD reaches the parser (Illustrator's plain namespace entities are expanded
   by us); scripts, event handlers, foreign elements and every external reference are stripped;
-- the native parsers run in child processes with a timeout, a memory cap (a Windows job object, RLIMIT_AS elsewhere),
-  a size cap on their reply and no keys in their environment: resvg (a deep <use> chain overflows its stack; a filter
+- the native parsers run in child processes with a timeout, a memory cap (a Windows job object; on macOS, which
+  refuses every rlimit, a supervisor process (pipeline._supervise) reads the child's memory footprint every
+  MEMORY_POLL_S and kills it past the cap;
+  RLIMIT_AS elsewhere), a size cap on their reply and no keys in their environment: resvg (a deep <use> chain
+  overflows its stack on Windows; a filter
   over a huge region asks for gigabytes) and MuPDF (a 1.5 KB PDF can keep it busy for minutes; a 2 KB one can hold a
   625 MP inline picture);
 - raster sizes are checked from headers before a pixel is decoded (decompression bombs): uploads, images embedded in
@@ -24,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import signal
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,7 +53,15 @@ PDF_TIMEOUT_S = 30
 # close to it (an enclosed counter, the inside of an "O", keeps the background colour but is no ink: final review M5)
 REMOVED_BACKGROUND = "csc_removed_background"
 BACKGROUND_INK_DE = 8.0  # ΔE2000; or within CORNER_TOLERANCE on every channel
-CHILD_MEMORY_MB = 1024  # each child's committed-memory cap: ordinary work peaks far below (see the task report)
+# Each child's memory cap: committed memory on Windows (job object) and with RLIMIT_AS; on macOS the physical
+# footprint, memory the child has touched. Ordinary work peaks far below (see the task report).
+CHILD_MEMORY_MB = 1024
+# macOS has no working process memory limit (setrlimit refuses RLIMIT_AS, RLIMIT_DATA and RLIMIT_RSS), so a supervisor
+# process (pipeline._supervise) reads the child's footprint this often and kills it past the cap. It is a frequent
+# check, not a hard wall: a child can overshoot by what it touches in one interval (about 100 MB measured) before it is
+# stopped. The supervisor does nothing else, so work in the studio can't stall its checks.
+MEMORY_POLL_S = 0.01
+LIBPROC_PATH = "/usr/lib/libSystem.B.dylib"  # exports proc_pid_rusage (checked on macOS 26.6; libproc is in libSystem)
 REPLY_SLACK_BYTES = 16 * 1024 * 1024  # room in a child's reply for the preview PNG and the header
 
 
@@ -150,8 +162,9 @@ _CHILD_ENV_KEYS = ("SYSTEMROOT", "WINDIR", "LOCALAPPDATA", "APPDATA", "USERPROFI
 _REPO = str(Path(__file__).resolve().parent.parent)
 # Every child starts with this. It caps the process's committed memory: on Windows a job object (jobs nest on Windows
 # 8+), and a child that can't be capped exits at once with code 70, which the parent reports like a crash (BAD_SVG or
-# BAD_PDF), so no child ever reads a file uncapped; elsewhere RLIMIT_AS, best-effort. Then the real stdout carries
-# only our reply, and anything a library prints goes to stderr.
+# BAD_PDF), so no child ever reads a file uncapped. On macOS a supervisor process caps it instead (pipeline._supervise:
+# the file is sent only once the child's footprint can be read). Elsewhere RLIMIT_AS, best-effort. Then the real stdout carries only
+# our reply, and anything a library prints goes to stderr.
 _CHILD_PRELUDE = '''\
 import os, sys
 if sys.platform == "win32":
@@ -185,7 +198,7 @@ if sys.platform == "win32":
         sys.stderr.write("memory cap not applied; refusing to run\\n")
         sys.stderr.flush()
         os._exit(70)
-else:
+elif sys.platform != "darwin":  # macOS refuses every rlimit; there the parent watches the footprint (_run_child)
     try:
         import resource
         resource.setrlimit(resource.RLIMIT_AS, (__CAP__, __CAP__))
@@ -216,10 +229,33 @@ class _ChildRun:
     out: bytearray  # the reply, at most _reply_cap() bytes
     err: bytes  # the end of stderr
     overflow: bool  # the child tried to send more than _reply_cap() bytes and was stopped
+    memory_killed: bool = False  # macOS: the supervisor saw its footprint pass the cap and killed it
+    uncapped: bool = False  # macOS: the supervisor couldn't watch it, so it was killed (before getting the file, if
+    #                         that was at the first reading); reported like a crash
 
     def out_of_memory(self) -> bool:
-        """Python (MemoryError) and Rust ("memory allocation of N bytes failed") both say so on stderr."""
-        return b"MemoryError" in self.err or b"memory allocation of" in self.err
+        """Python (MemoryError) and Rust ("memory allocation of N bytes failed") both say so on stderr; on macOS
+        the supervisor's kill past the cap says so too (that child never gets to print anything)."""
+        return self.memory_killed or b"MemoryError" in self.err or b"memory allocation of" in self.err
+
+
+_SUPERVISOR = ("import sys\nsys.path.insert(0, sys.argv[1])\nfrom pipeline import _supervise\n"
+               "sys.exit(_supervise.main(sys.argv[2:]))\n")
+
+
+SUPERVISOR_GRACE_S = 5  # the supervisor's own deadline is the parent's timeout plus this, for when the studio dies
+
+
+def _child_command(code: str, args: list[str], timeout: float) -> list[str]:
+    """The command for one intake child. On macOS it runs under the memory supervisor (pipeline._supervise), which
+    caps it, watches that this process is still its parent, and has its own deadline; elsewhere the prelude caps it
+    from the inside."""
+    prelude = _CHILD_PRELUDE.replace("__CAP__", str(CHILD_MEMORY_MB * 1024 * 1024))
+    child = [sys.executable, "-I", "-c", prelude + code, *args]
+    if sys.platform != "darwin":
+        return child
+    return [sys.executable, "-I", "-c", _SUPERVISOR, _REPO, str(CHILD_MEMORY_MB * 1024 * 1024), str(MEMORY_POLL_S),
+            LIBPROC_PATH, str(os.getpid()), str(timeout + SUPERVISOR_GRACE_S), "--", *child]
 
 
 def _run_child(code: str, args: list[str], data: bytes, timeout: float) -> _ChildRun:
@@ -227,18 +263,34 @@ def _run_child(code: str, args: list[str], data: bytes, timeout: float) -> _Chil
 
     Its stdout is read up to _reply_cap() bytes (past that the child is killed), the end of its stderr is kept, and
     the whole run is bounded by `timeout` (TimeoutExpired after the child is killed). If the studio itself dies
-    mid-call, the child is orphaned until its own work or its memory cap ends it; that is accepted."""
+    mid-call, the child is orphaned until its own work or its memory cap ends it; that is accepted (on macOS the
+    supervisor sees its parent go and kills the child).
+
+    On macOS the child runs under pipeline._supervise in its own process group: the supervisor sends the file only
+    after its first footprint reading, kills the child past CHILD_MEMORY_MB (memory_killed, exit KILLED_FOR_MEMORY)
+    and kills it when it can't watch it (uncapped, exit UNWATCHABLE). Every kill here (timeout, reply overflow)
+    takes the whole group, so no child outlives its supervisor."""
+    from . import _supervise
     env = {k: os.environ[k] for k in _CHILD_ENV_KEYS if k in os.environ}
-    prelude = _CHILD_PRELUDE.replace("__CAP__", str(CHILD_MEMORY_MB * 1024 * 1024))
     out, err, overflow, cap = bytearray(), bytearray(), threading.Event(), _reply_cap()
-    with subprocess.Popen([sys.executable, "-I", "-c", prelude + code, *args], stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as proc:
+    supervised = sys.platform == "darwin"
+    with subprocess.Popen(_child_command(code, args, timeout), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, env=env, start_new_session=supervised) as proc:
+
+        def kill() -> None:
+            if not supervised:
+                proc.kill()
+                return
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # the supervisor and its child, never only the supervisor
+            except (ProcessLookupError, PermissionError):
+                pass
 
         def read_out() -> None:
             while chunk := proc.stdout.read1(_PIPE_CHUNK):
                 if len(out) + len(chunk) > cap:
                     overflow.set()
-                    proc.kill()
+                    kill()
                     return
                 out.extend(chunk)
 
@@ -260,13 +312,18 @@ def _run_child(code: str, args: list[str], data: bytes, timeout: float) -> _Chil
         try:
             proc.wait(timeout)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            kill()
             proc.wait()
             raise
         finally:
+            if supervised:  # a supervisor that died on its own (an outside kill) must not leave its child running
+                kill()
             for worker in workers:
                 worker.join()
-    return _ChildRun(proc.returncode, out, bytes(err), overflow.is_set())
+    code_ = proc.returncode
+    return _ChildRun(code_, out, bytes(err), overflow.is_set(),
+                     supervised and code_ == _supervise.KILLED_FOR_MEMORY,
+                     supervised and code_ == _supervise.UNWATCHABLE)
 
 
 # --- SVG rendering ------------------------------------------------------------------------------

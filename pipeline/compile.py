@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .designs import NOT_CONFIRMED, design_for, is_client, is_raster, ref_png
-from .garments import CompileError, is_missing
+from .garments import CompileError, checklist_tags, construction_parts, is_missing, kind_of, load_catalogue
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS_DIR = ROOT / "specs"                      # hand-written specs (tracked): never a client's
@@ -35,13 +35,12 @@ WORD_RANGE = (120, 220)
 # whose applies_to matches the shot ("all", "packshot" or "on_model", or the catalogue id) reach a prompt.
 RULES_PATH = ROOT / "brand" / "prompt_rules.json"
 
+# Reference roles every kind shares. The anchor and layout roles name garment parts, so each kind holds its own
+# (brand/garment_kinds.json ref_roles); a layout sketch's garment is a fast draft's guess, so its role takes only the
+# sketch's framing and pose (final review I1a).
 REF_ROLES = {
-    "anchor": "the exact garment; match colour, rib width and hood shape",
     "cast": "the exact person; match face, hair, skin tone and build",
     "artwork": "the logo artwork; reproduce its shapes, colours and any text exactly",
-    # a sketch's garment is a fast draft's guess: only its framing and pose may be copied (final review I1a)
-    "layout": ("a rough layout sketch; use only its framing and pose, and take every seam, the shoulder "
-               "construction, drawcords and all other garment details from the text, not from this sketch"),
 }
 
 
@@ -113,12 +112,18 @@ def resolve_colour(colour: str | dict) -> dict:
     return colour
 
 
-def _ref_role(path: str) -> str:
+def ref_roles(kind: dict) -> dict:
+    """The shared reference roles plus the kind's anchor and layout roles."""
+    return {**REF_ROLES, "anchor": kind["ref_roles"]["anchor"], "layout": kind["ref_roles"]["layout"]}
+
+
+def _ref_role(path: str, kind: dict) -> str:
+    roles = ref_roles(kind)
     if path.startswith("refs/anchors/"):
-        return REF_ROLES["anchor"]
+        return roles["anchor"]
     if path.startswith("refs/cast/"):
-        return REF_ROLES["cast"]
-    return REF_ROLES["layout"]
+        return roles["cast"]
+    return roles["layout"]
 
 
 def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
@@ -131,16 +136,15 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
 
     # --- garment, from catalogue ---------------------------------------------------------
     g = shot["garment"]
-    cat_path = Path("catalogue") / f"{g['catalogue']}.json"
-    if not (ROOT / cat_path).exists():
-        raise CompileError(f"unknown catalogue entry {g['catalogue']!r}")
-    cat = load_json(cat_path)
+    cat = load_catalogue(g["catalogue"])
+    kind = kind_of(cat)
+    roles = ref_roles(kind)
     colour = resolve_colour(g["colour"])
     if g["gsm"] not in cat["gsm_options"]:
         raise CompileError(f"{g['gsm']} GSM not offered for {cat['id']}")
     weight_look = cat["weight_look"][str(g["gsm"])]
-    fabric = "cotton-rich fleece" if is_missing(cat.get("fabric")) else cat["fabric"]
-    is_zip = bool(cat["construction"].get("zip"))
+    fabric = next((f for f in (cat.get("fabric"), kind.get("fabric_fallback")) if not is_missing(f)), "")
+    weight = f"{g['gsm']} GSM {fabric}" if fabric else f"{g['gsm']} GSM"
 
     for key in ("fit", "shoulder"):
         if is_missing(cat.get(key)):
@@ -150,18 +154,14 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
     hex_ = colour["hex"]
     colour_text = f"{colour['name']} ({hex_})"
 
-    con = cat["construction"]
-    construction = [con[k] for k in ("hood", "drawcords", "pockets", "cuffs_hem", "seams") if not is_missing(con.get(k))]
-    if is_zip:
-        z = con["zip"]
-        construction.insert(0, z["type"] + ("" if is_missing(z.get("finish")) else f", {z['finish']} finish"))
+    construction = construction_parts(cat, kind)
     fit = "" if is_missing(cat.get("fit")) else _lower_first(cat["fit"].rstrip("."))
     shoulder = "" if is_missing(cat.get("shoulder")) else cat["shoulder"]
     if shoulder and "shoulder" not in fit.lower():
         fit = f"{fit}, {shoulder} shoulder" if fit else f"{shoulder} shoulder"
 
     garment_text = " ".join(filter(None, [
-        _sentence(f"The garment is {_a(cat['style_name'])} {cat['style_name'].lower()} in {g['gsm']} GSM {fabric}" + (f": {fit}" if fit else "")),
+        _sentence(f"The garment is {_a(cat['style_name'])} {cat['style_name'].lower()} in {weight}" + (f": {fit}" if fit else "")),
         _sentence(f"The fabric {weight_look}"),
         _sentence(f"The colour is {colour_text}"),
         _sentence(f"Construction: {_join(construction, '; ')}"),
@@ -179,9 +179,9 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
 
     for r in s.get("reference_images", []):
         path, role = (r["path"], r.get("role")) if isinstance(r, dict) else (r, None)
-        add_ref(path, role or _ref_role(path))
+        add_ref(path, role or _ref_role(path, kind))
     for path in layout_refs:
-        add_ref(Path(path).as_posix(), REF_ROLES["layout"])
+        add_ref(Path(path).as_posix(), roles["layout"])
 
     # --- decoration and labels -----------------------------------------------------------
     deco_text, has_logo = [], False
@@ -202,7 +202,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
         if d.get("render_mode") == "generate_and_verify":
             has_logo = True
             ref = ref_png(d["artwork"])
-            add_ref(ref, REF_ROLES["artwork"])
+            add_ref(ref, roles["artwork"])
             n = next((i + 1 for i, r in enumerate(refs) if r["path"] == ref), None)
             source = f"the logo shown in Image {n}" if n else "the logo artwork"
             text = (design_for(d["artwork"]) or {}).get("text")
@@ -228,12 +228,12 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
             raise CompileError(f"unknown cast member {m['cast']!r}")
         cast_desc = member["description"]
         if not is_missing(member.get("reference_sheet")):
-            add_ref(member["reference_sheet"], REF_ROLES["cast"])
+            add_ref(member["reference_sheet"], roles["cast"])
         else:
             warn.append(f"cast {m['cast']}: no approved reference sheet yet, face consistency relies on the description")
         model_text = " ".join([
             _sentence(f"Worn by a model ({cast_desc}), {m['pose']}"),
-            "Natural creases at the elbows and pocket.",
+            kind["creases"],
         ])
 
     # --- camera, light, style ------------------------------------------------------------
@@ -267,7 +267,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
 
     flux = {
         "subject": shot["purpose"] + (f"; worn by {cast_desc}, {m['pose']}" if cast_desc else ""),
-        "garment": f"{cat['style_name'].lower()}, {g['gsm']} GSM {fabric}, {fit}; fabric {weight_look}; "
+        "garment": f"{cat['style_name'].lower()}, {weight}, {fit}; fabric {weight_look}; "
                    f"colour {colour_text}; {'; '.join(construction)}",
         "decoration": " ".join(deco_text),
         "scene": shot["background"],
@@ -277,7 +277,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
     }
 
     # --- QA checklist --------------------------------------------------------------------
-    active = {"always", "zip" if is_zip else "pullover"}
+    active = {"always"} | checklist_tags(cat, kind)
     if m.get("present"):
         active.add("model")
     if shot.get("decoration"):
@@ -297,7 +297,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
         aspect=s.get("aspect_ratio", "4:5"),
         refs=refs,
         prompts={"paragraph": paragraph, "flux_json": json.dumps(flux, ensure_ascii=False)},
-        negatives=list(shot.get("avoid", [])) + checklist["negatives"],
+        negatives=list(shot.get("avoid", [])) + kind["negatives"],
         qa=qa,
         warnings=warn,
         word_count=words,

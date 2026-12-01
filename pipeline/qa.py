@@ -26,10 +26,6 @@ from .providers import ProviderError
 
 ROOT = ledger.ROOT
 MASK_CACHE = ROOT / "out" / "cache" / "masks"
-_PARTS = ("each part as a separate entry: (1) body including hood and kangaroo pocket, "
-          "(2) left sleeve including cuff, (3) right sleeve including cuff")
-GARMENT_TARGET = f"the hoodie the person is wearing, {_PARTS}; fabric only, excluding skin, hands, face, hair, trousers and background"
-PACKSHOT_TARGET = f"the hoodie, {_PARTS}; fabric only, excluding the background and the floor shadow"
 
 
 def rel(path: str | Path) -> str:
@@ -105,18 +101,29 @@ def polygon_mask(shape: tuple[int, int], polygons: list[list[list[int]]]) -> np.
     return mask
 
 
+def segment_target(kind: dict, on_model: bool) -> str:
+    """What vision segmentation is asked to outline: the garment kind's parts, worn or as a packshot (brand/
+    garment_kinds.json segment)."""
+    seg = kind["segment"]
+    if on_model:
+        return f"{seg['worn']}, {seg['parts']}; fabric only, excluding {seg['worn_excludes']}"
+    return f"{seg['subject']}, {seg['parts']}; fabric only, excluding the background and the floor shadow"
+
+
 def garment_mask(image: str | Path, on_model: bool) -> tuple[np.ndarray, str]:
     """Binary garment mask (uint8 0/255) from Gemini vision segmentation, cached per image so
-    re-checks are free. Packshots fall back to free background subtraction if the budget blocks it."""
+    re-checks are free. Packshots fall back to free background subtraction if the budget blocks it.
+    An uncached image must be a logged render: its shot's garment kind names the parts to outline."""
     image = Path(image)
     rgb = load_rgb(image)
     cached = MASK_CACHE / f"{image.stem}.png"
     if cached.exists():
         return np.asarray(Image.open(cached).convert("L")), "vision (cached)"
+    from .garments import kind_for_image
     from .providers.vision import GeminiVision
 
+    target = segment_target(kind_for_image(image), on_model)
     vision = GeminiVision()
-    target = GARMENT_TARGET if on_model else PACKSHOT_TARGET
     try:
         res = ledger.logged_call(
             {"event": "vision", "purpose": "garment_mask", "provider": vision.name, "model": vision.model,

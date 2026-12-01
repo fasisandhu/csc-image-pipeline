@@ -1,9 +1,9 @@
 {
-  "_note": "Garment QA checklist from CLAUDE.md. 'when' filters items per shot: always, pullover, zip, model, decoration, logo.",
+  "_note": "Garment QA checklist from CLAUDE.md; a shot's checklist keeps this file's order. 'when' filters items per shot by tag: always; a garment kind tag (hoodie) from brand/garment_kinds.json checklist_tags; a catalogue tag (pullover, zip) from the style's catalogue checklist_tags; a weight tag (gsm for a style sold by GSM, fabric for one sold by named fabric); model (on-model shots); decoration (any design); logo (a design rendered and verified). Each kind's negatives live in brand/garment_kinds.json.",
   "items": [
     {
       "id": "drawcords",
-      "when": "always",
+      "when": "hoodie",
       "text": "Two drawcords, equal length, metal aglets, through eyelets"
     },
     {
@@ -13,7 +13,7 @@
     },
     {
       "id": "rib",
-      "when": "always",
+      "when": "hoodie",
       "text": "Rib cuffs and hem consistent width, distinct from the body"
     },
     {
@@ -33,12 +33,12 @@
     },
     {
       "id": "hood",
-      "when": "always",
+      "when": "hoodie",
       "text": "Hood double-layer with centre seam"
     },
     {
       "id": "drape",
-      "when": "always",
+      "when": "gsm",
       "text": "Drape matches {gsm} GSM: {weight_look}"
     },
     {
@@ -66,12 +66,6 @@
       "when": "logo",
       "text": "Intended logo passes verification (OCR, outline, colour)"
     }
-  ],
-  "negatives": [
-    "unintended text, letters or logos",
-    "extra, missing or uneven drawcords",
-    "extra or fused fingers",
-    "thin T-shirt-like fabric on heavy GSM"
   ],
   "colour": {
     "_note": "dE2000 of the garment's robust median colour vs the spec hex. Drift is fixed for free by finish colour correction; beyond drift_max the colour is wrong and the shot is regenerated.",

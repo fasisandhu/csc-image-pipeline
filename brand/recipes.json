@@ -1,5 +1,5 @@
 {
-  "_note": "Shot types and scenes for the dashboard. Text is style-neutral: fit, shoulder, pockets and zip come from catalogue/ through the compiler, never from here. Keep every compiled prompt at 120-190 words before prompt rules, so rules a person switches on fit inside CLAUDE.md's 220 (tests/test_specs.py checks every combination; switching a rule on checks the longest prompt in its scope). On-model recipes take background and lighting from the chosen scene; packshots ignore the scene. requires_decoration: the shot has nothing to show without a design. pipeline/specs.py adds the catalogue's \"<shoulder> shoulder seams\" to must_show (in place of a generic \"the shoulder seams\") unless shows_shoulders is false: a framing that leaves the shoulders out.",
+  "_note": "Shot types and scenes for the dashboard. Text is style-neutral: fit, shoulder, pockets and zip come from catalogue/ through the compiler, never from here. {garment} and {texture} are placeholders that the style's garment kind fills (brand/garment_kinds.json noun and texture). A kind's recipes entry supplies its own purpose, must_show or pose for a recipe, overriding the one here: the garment parts a shot must show (and the on-model-front pose) live there, not here. Keep every compiled prompt at 120-190 words before prompt rules, so rules a person switches on fit inside CLAUDE.md's 220 (tests/test_specs.py checks every combination; switching a rule on checks the longest prompt in its scope). On-model recipes take background and lighting from the chosen scene; packshots ignore the scene. requires_decoration: the shot has nothing to show without a design. pipeline/specs.py adds the catalogue's \"<shoulder> shoulder seams\" to must_show (in place of a generic \"the shoulder seams\") unless shows_shoulders is false: a framing that leaves the shoulders out.",
   "recipes": {
     "packshot-front": {
       "label": "Packshot, front",
@@ -13,19 +13,14 @@
         "centre chest",
         "sleeve"
       ],
-      "purpose": "Front ghost-mannequin packshot of a single hoodie, body shape filled out",
+      "purpose": "Front ghost-mannequin packshot of a single {garment}, body shape filled out",
       "camera": {
         "angle": "straight on at chest height",
         "lens": "50mm",
         "framing": "whole garment centred, even margins"
       },
-      "lighting": "soft, even softbox light showing the fleece texture",
+      "lighting": "soft, even softbox light showing the {texture} texture",
       "background": "light grey seamless backdrop, soft shadow below the hem",
-      "must_show": [
-        "both drawcords with metal aglets",
-        "the pocket openings",
-        "rib cuffs and hem"
-      ],
       "avoid": [
         "visible mannequin or hanger",
         "text or logos"
@@ -42,19 +37,14 @@
         "full back",
         "sleeve"
       ],
-      "purpose": "Back ghost-mannequin packshot of a single hoodie, body shape filled out",
+      "purpose": "Back ghost-mannequin packshot of a single {garment}, body shape filled out",
       "camera": {
         "angle": "from behind at chest height",
         "lens": "50mm",
         "framing": "whole garment centred, even margins"
       },
-      "lighting": "soft, even softbox light showing the fleece texture",
+      "lighting": "soft, even softbox light showing the {texture} texture",
       "background": "light grey seamless backdrop, soft shadow below the hem",
-      "must_show": [
-        "the hood's centre seam",
-        "the full back panel",
-        "rib cuffs and hem"
-      ],
       "avoid": [
         "visible mannequin or hanger",
         "text or logos"
@@ -80,11 +70,7 @@
       },
       "lighting": "soft window-style key light from camera left",
       "background": "plain warm off-white studio wall",
-      "pose": "standing, one hand in a front pocket",
-      "must_show": [
-        "the shoulder seams",
-        "both drawcords"
-      ],
+      "pose": "standing relaxed, arms at the sides",
       "avoid": [
         "text or logos",
         "tucked-in hem"
@@ -110,10 +96,6 @@
       "lighting": "soft window-style key light from camera left",
       "background": "plain warm off-white studio wall",
       "pose": "back to camera, head turned",
-      "must_show": [
-        "the full back panel",
-        "the hood"
-      ],
       "avoid": [
         "text or logos",
         "tucked-in hem"
@@ -134,7 +116,7 @@
         "full back",
         "sleeve"
       ],
-      "purpose": "Close-up of the decoration showing its stitch or print texture and the surrounding fleece",
+      "purpose": "Close-up of the decoration showing its stitch or print texture and the surrounding {texture}",
       "camera": {
         "angle": "straight on, slightly above",
         "lens": "100mm macro",
@@ -144,7 +126,7 @@
       "background": "garment fabric only",
       "must_show": [
         "the decoration crisp and fully in frame",
-        "the fleece texture around it"
+        "the {texture} texture around it"
       ],
       "avoid": [
         "unrelated text or logos"
@@ -162,19 +144,14 @@
         "centre chest",
         "sleeve"
       ],
-      "purpose": "Flat lay of a single hoodie, sleeves relaxed at the sides",
+      "purpose": "Flat lay of a single {garment}, sleeves relaxed at the sides",
       "camera": {
         "angle": "straight down from above",
         "lens": "50mm",
         "framing": "whole garment centred, even margins"
       },
-      "lighting": "soft, even overhead daylight showing the fleece texture",
+      "lighting": "soft, even overhead daylight showing the {texture} texture",
       "background": "plain light concrete-grey surface",
-      "must_show": [
-        "both drawcords with metal aglets",
-        "the pocket openings",
-        "rib cuffs and hem"
-      ],
       "avoid": [
         "hands or props",
         "text or logos"

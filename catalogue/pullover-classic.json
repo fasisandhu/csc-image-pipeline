@@ -1,6 +1,9 @@
 {
   "id": "pullover-classic",
   "kind": "hoodie",
+  "checklist_tags": [
+    "pullover"
+  ],
   "_confirm": [
     "fit wording",
     "shoulder: set-in"

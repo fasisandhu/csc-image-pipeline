@@ -1,6 +1,9 @@
 {
   "id": "zip",
   "kind": "hoodie",
+  "checklist_tags": [
+    "zip"
+  ],
   "_confirm": [
     "pockets: split front pockets"
   ],

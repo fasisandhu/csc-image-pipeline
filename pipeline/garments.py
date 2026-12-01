@@ -64,3 +64,47 @@ def kind_of(cat: dict) -> dict:
 def kind_for_spec(spec: dict) -> dict:
     """The kind of a shot spec's garment."""
     return kind_of(load_catalogue(spec["shot"]["garment"]["catalogue"]))
+
+
+def construction_parts(cat: dict, kind: dict) -> list[str]:
+    """The catalogue's confirmed construction parts, in the kind's construction_keys order. A string part is used as
+    is; a dict part (a zip) gives its type, plus ", <finish> finish" when the finish is set. A missing or TODO part,
+    or a dict part whose type is TODO, is left out."""
+    con = cat.get("construction") or {}
+    parts = []
+    for key in kind["construction_keys"]:
+        value = con.get(key)
+        if isinstance(value, str) and not is_missing(value):
+            parts.append(value)
+        elif isinstance(value, dict) and not is_missing(value.get("type")):
+            finish = value.get("finish")
+            parts.append(value["type"] + ("" if is_missing(finish) else f", {finish} finish"))
+    return parts
+
+
+def checklist_tags(cat: dict, kind: dict) -> set[str]:
+    """The brand/qa_checklist.json "when" tags a style supplies: its kind's, its catalogue's own, and "gsm" for a
+    style sold by GSM, else "fabric"."""
+    weight = "gsm" if cat.get("gsm_options") else "fabric"
+    return set(kind["checklist_tags"]) | set(cat.get("checklist_tags", [])) | {weight}
+
+
+def fill_words(text: str, kind: dict) -> str:
+    """A recipe's {garment} and {texture} placeholders in the kind's words; any other brace is left as it is."""
+    return text.replace("{garment}", kind["noun"]).replace("{texture}", kind["texture"])
+
+
+def kind_for_image(image) -> dict:
+    """The kind of a logged render: its ledger entry, then its shot's spec. An unlogged image, or one whose spec is
+    gone, raises CompileError."""
+    from . import ledger, qa
+
+    refused = CompileError(f"{Path(image).name}: no logged shot to tell its garment kind")
+    entry = ledger.find(image)
+    if not entry or not entry.get("shot_id"):
+        raise refused
+    try:
+        spec = json.loads(qa.spec_path(entry["shot_id"]).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise refused from None
+    return kind_for_spec(spec)

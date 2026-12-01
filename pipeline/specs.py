@@ -1,6 +1,8 @@
 """Dashboard answers -> shot spec (CLAUDE.md shape). Facts come from brand/ and catalogue/.
 
-Recipes (brand/recipes.json) hold shot types and scenes; the compiler expands the spec.
+Recipes (brand/recipes.json) hold shot types and scenes; the compiler expands the spec. A recipe's text is generic,
+with {garment} and {texture} placeholders; the style's garment kind (brand/garment_kinds.json) fills them and supplies
+its own must-show parts and pose (recipe_for).
 """
 from __future__ import annotations
 
@@ -8,19 +10,38 @@ import hashlib
 import json
 import re
 
-from .compile import REF_ROLES, ROOT, CompileError, compile_spec, is_missing, load_json, resolve_colour
+from .compile import ROOT, CompileError, compile_spec, is_missing, load_json, ref_roles, resolve_colour
 from .designs import all_designs, design_for
+from .garments import catalogues, fill_words, kind_of, load_catalogue
 
 NO_TEXT, NO_OTHER_TEXT = "text or logos", "any other text or logos"
 ANY_SHOULDER = "the shoulder seams"  # a recipe's style-neutral item, made exact by the catalogue's shoulder
 SHOT_KEYS = ("catalogue", "colour", "gsm", "recipe", "decoration")
 MODEL_KEYS = ("cast", "scene")
 DESIGN_KEYS = ("design", "technique", "placement", "size_cm")
+KIND_PARTS = ("purpose", "must_show", "pose")  # the recipe fields a garment kind may override
 
 
 def load_recipes() -> dict:
     data = load_json("brand/recipes.json")
     return {"recipes": data["recipes"], "scenes": data["scenes"]}
+
+
+def recipe_for(recipe_id: str, kind: dict) -> dict:
+    """A recipe as a garment kind sees it: the kind's purpose, must_show and pose (brand/garment_kinds.json recipes)
+    override the recipe's own, and {garment} and {texture} become the kind's words in every text field. An unknown
+    recipe raises CompileError."""
+    recipes = load_recipes()["recipes"]
+    if recipe_id not in recipes:
+        raise CompileError(f"unknown recipe {recipe_id!r}")
+    parts = (kind.get("recipes") or {}).get(recipe_id) or {}
+    recipe = {**recipes[recipe_id], **{k: parts[k] for k in KIND_PARTS if k in parts}}
+    for key in ("purpose", "lighting", "background", "pose"):
+        if isinstance(recipe.get(key), str):
+            recipe[key] = fill_words(recipe[key], kind)
+    for key in ("must_show", "avoid"):
+        recipe[key] = [fill_words(x, kind) for x in recipe.get(key) or []]
+    return recipe
 
 
 def colour_id(colour: str | dict) -> str:
@@ -69,7 +90,10 @@ def _number(v):
 def _facts(answers: dict) -> dict:
     """The fact-bearing answers this shot uses, one spelling each: cast and scene only with a model,
     design fields only when decorated, so a hidden or left-over answer never changes the id."""
-    recipe = load_recipes()["recipes"].get(answers.get("recipe")) or {}
+    try:
+        recipe = recipe_for(answers.get("recipe"), kind_of(load_catalogue(answers.get("catalogue"))))
+    except CompileError:  # an unknown recipe or style: the raw recipe, as before garment kinds
+        recipe = load_recipes()["recipes"].get(answers.get("recipe")) or {}
     keys = list(SHOT_KEYS)
     if recipe.get("model", True):
         keys += MODEL_KEYS
@@ -101,10 +125,9 @@ def build_spec(answers: dict, creative: dict | None = None) -> dict:
     recipes = load_recipes()
     if answers.get("recipe") not in recipes["recipes"]:
         raise CompileError(f"unknown recipe {answers.get('recipe')!r}")
-    recipe = recipes["recipes"][answers["recipe"]]
-    if not (ROOT / "catalogue" / f"{answers.get('catalogue')}.json").exists():
-        raise CompileError(f"unknown catalogue entry {answers.get('catalogue')!r}")
-    cat = load_json(f"catalogue/{answers['catalogue']}.json")
+    cat = load_catalogue(answers.get("catalogue"))
+    kind = kind_of(cat)
+    recipe = recipe_for(answers["recipe"], kind)
     brand = load_json("brand/brand.json")
     resolve_colour(answers["colour"])  # fail early on an unknown colour
 
@@ -134,7 +157,7 @@ def build_spec(answers: dict, creative: dict | None = None) -> dict:
                            "render_mode": "generate_and_verify"})
 
     anchor = find_anchor(answers["catalogue"], answers["colour"], answers["gsm"])
-    refs = [{"path": anchor, "role": REF_ROLES["anchor"]}] if anchor else []
+    refs = [{"path": anchor, "role": ref_roles(kind)["anchor"]}] if anchor else []
     sid = shot_id_for(answers)
     return {
         "set": {"set_id": sid, "style_block": brand["style_block"], "reference_images": refs,
@@ -175,8 +198,7 @@ def longest_answers() -> list[dict]:
     scenes = data["scenes"]
     scene = max(scenes, key=lambda k: _words(scenes[k]["background"]) + _words(scenes[k]["lighting"]))
     out = []
-    for path in sorted((ROOT / "catalogue").glob("*.json")):
-        cat = load_json(f"catalogue/{path.name}")
+    for cat in catalogues().values():
         gsm = max(cat["gsm_options"], key=lambda g: _words(cat["weight_look"][str(g)]))
         technique = max(cat["decoration_types"], key=_words)
         for rid, recipe in data["recipes"].items():

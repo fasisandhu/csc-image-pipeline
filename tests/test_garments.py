@@ -1,20 +1,22 @@
 """Garment kinds (plan 5): every catalogue names a kind, and brand/garment_kinds.json holds each kind's wording."""
 from __future__ import annotations
 
+import copy
 import json
+import re
 
 import pytest
 
 from pipeline import compile as compiler
 from pipeline import garments, logo, qa
 from pipeline.garments import CATALOGUE_DIR, CompileError, catalogues, kind_of, kinds, load_catalogue
+from pipeline.specs import build_spec
 
 KIND_KEYS = {"label", "noun", "plural", "fabric_fallback", "texture", "construction_keys", "checklist_tags",
              "repair_codes", "negatives", "ref_roles", "segment", "logo", "creases", "alt_weight", "recipes", "brain",
              "drawing"}
 SEGMENT_KEYS = {"subject", "worn", "parts", "worn_excludes"}
 LOGO_KEYS = {"scale_measure", "scale_words", "assumed_cm", "panel", "occluders", "front_placements"}
-RECIPE_IDS = ("packshot-front", "packshot-back", "on-model-front", "on-model-back", "flat-lay")
 
 
 def _brand(name: str) -> dict:
@@ -57,21 +59,42 @@ def test_kind_schema():
 
 
 def test_hoodie_kind_equals_todays_code():
-    # Scaffolding: Task 2 deletes the ref_roles, segment, negatives and must_show assertions, and Task 3 the
-    # assumed_cm and front_placements ones, each when its constant leaves the code. The snapshot keeps the values.
+    # The values Task 2 moved out of the code (reference roles, segmentation target, negatives, creases, fabric
+    # fallback, construction order and the recipe parts), pinned as literals. Task 3 turns the assumed_cm and
+    # front_placements assertions into literals when their constants leave the code. The snapshot keeps the strings.
     from studio import worker
 
     hoodie = kinds()["hoodie"]
-    assert hoodie["ref_roles"]["anchor"] == compiler.REF_ROLES["anchor"]
-    assert hoodie["ref_roles"]["layout"] == compiler.REF_ROLES["layout"]
-    seg = hoodie["segment"]
-    assert f"{seg['worn']}, {seg['parts']}; fabric only, excluding {seg['worn_excludes']}" == qa.GARMENT_TARGET
-    assert hoodie["negatives"] == _brand("qa_checklist.json")["negatives"]
+    assert hoodie["ref_roles"] == {
+        "anchor": "the exact garment; match colour, rib width and hood shape",
+        "layout": ("a rough layout sketch; use only its framing and pose, and take every seam, the shoulder "
+                   "construction, drawcords and all other garment details from the text, not from this sketch"),
+    }
+    assert qa.segment_target(hoodie, True) == (
+        "the hoodie the person is wearing, each part as a separate entry: (1) body including hood and kangaroo pocket, "
+        "(2) left sleeve including cuff, (3) right sleeve including cuff; fabric only, excluding skin, hands, face, "
+        "hair, trousers and background")
+    assert qa.segment_target(hoodie, False) == (
+        "the hoodie, each part as a separate entry: (1) body including hood and kangaroo pocket, (2) left sleeve "
+        "including cuff, (3) right sleeve including cuff; fabric only, excluding the background and the floor shadow")
+    assert hoodie["negatives"] == ["unintended text, letters or logos", "extra, missing or uneven drawcords",
+                                   "extra or fused fingers", "thin T-shirt-like fabric on heavy GSM"]
+    assert hoodie["creases"] == "Natural creases at the elbows and pocket."
+    assert hoodie["fabric_fallback"] == "cotton-rich fleece" and hoodie["texture"] == "fleece"
+    assert hoodie["noun"] == "hoodie"
+    assert hoodie["construction_keys"] == ["zip", "hood", "drawcords", "pockets", "cuffs_hem", "seams"]
+    assert hoodie["checklist_tags"] == ["hoodie"]
     assert hoodie["logo"]["assumed_cm"] == logo.ASSUMED_CHEST_WIDTH_CM
     assert hoodie["logo"]["front_placements"] == list(worker.FRONT_PLACEMENTS)
-    recipes = _brand("recipes.json")["recipes"]
-    for rid in RECIPE_IDS:
-        assert hoodie["recipes"][rid]["must_show"] == recipes[rid]["must_show"], rid
+    assert hoodie["recipes"] == {
+        "packshot-front": {"must_show": ["both drawcords with metal aglets", "the pocket openings",
+                                         "rib cuffs and hem"]},
+        "packshot-back": {"must_show": ["the hood's centre seam", "the full back panel", "rib cuffs and hem"]},
+        "on-model-front": {"must_show": ["the shoulder seams", "both drawcords"],
+                           "pose": "standing, one hand in a front pocket"},
+        "on-model-back": {"must_show": ["the full back panel", "the hood"]},
+        "flat-lay": {"must_show": ["both drawcords with metal aglets", "the pocket openings", "rib cuffs and hem"]},
+    }
 
 
 def test_catalogues_ordered_by_kind():
@@ -95,3 +118,123 @@ def test_compile_names_still_importable():
     assert compiler.CompileError is CompileError
     assert compiler.is_missing is garments.is_missing
     assert compiler.is_missing("TODO: later") and compiler.is_missing(None) and not compiler.is_missing("set-in")
+
+
+# --- Task 2: compile, specs and qa read the kind --------------------------------------------------------------------
+OVERSIZED = {"catalogue": "pullover-oversized", "colour": "washed-black", "gsm": 450, "recipe": "packshot-front",
+             "decoration": "none"}
+ON_MODEL = {**OVERSIZED, "recipe": "on-model-front", "cast": "Maya", "scene": "warm-studio"}
+
+
+def _patched(monkeypatch, **changes) -> dict:
+    """garments.kinds() returns a copy of the hoodie kind with these top-level changes."""
+    kind = copy.deepcopy(kinds()["hoodie"])
+    kind.update(changes)
+    monkeypatch.setattr(garments, "kinds", lambda: {"hoodie": kind})
+    return kind
+
+
+def test_compile_reads_the_kind(monkeypatch):
+    kind = _patched(monkeypatch, creases="ZZ creases.", negatives=["zz neg"], fabric_fallback="zz cloth")
+    kind["ref_roles"]["anchor"] = "zz role"
+    packshot = compiler.compile_spec(build_spec(OVERSIZED))
+    assert "450 GSM zz cloth" in packshot.prompts["paragraph"] and "450 GSM zz cloth" in packshot.prompts["flux_json"]
+    assert packshot.negatives[-1] == "zz neg"
+    assert packshot.refs[0] == {"path": "refs/anchors/pullover-oversized_washed-black_450_front.png", "role": "zz role"}
+    assert "Image 1 is zz role." in packshot.prompts["paragraph"]
+    assert "ZZ creases." not in packshot.prompts["paragraph"]  # creases only on a model
+    worn = compiler.compile_spec(build_spec(ON_MODEL))
+    assert "ZZ creases." in worn.prompts["paragraph"]
+
+
+def test_weight_phrase_without_any_fabric(monkeypatch):
+    _patched(monkeypatch, fabric_fallback="")
+    c = compiler.compile_spec(build_spec(OVERSIZED))
+    assert "in 450 GSM: oversized boxy fit" in c.prompts["paragraph"]
+    assert ", 450 GSM, oversized boxy fit" in c.prompts["flux_json"]
+
+
+def test_recipe_parts_come_from_the_kind(monkeypatch):
+    kind = _patched(monkeypatch, noun="zzgarment")
+    kind["recipes"]["packshot-front"]["must_show"] = ["zz part"]
+    shot = build_spec(OVERSIZED)["shot"]
+    assert shot["must_show"][0] == "zz part"
+    assert "zzgarment" in shot["purpose"]
+
+
+def test_recipe_words_fill_every_text_field(monkeypatch):
+    from pipeline.specs import recipe_for
+
+    kind = _patched(monkeypatch, noun="zzgarment", texture="zzweave")
+    closeup = recipe_for("decoration-closeup", kind)
+    assert closeup["purpose"].endswith("the surrounding zzweave")
+    assert closeup["must_show"] == ["the decoration crisp and fully in frame", "the zzweave texture around it"]
+    assert "zzweave" in recipe_for("packshot-front", kind)["lighting"]
+    assert recipe_for("on-model-front", kind)["pose"] == "standing, one hand in a front pocket"
+    kind["recipes"] = {}
+    assert recipe_for("on-model-front", kind)["pose"] == "standing relaxed, arms at the sides"
+    assert recipe_for("flat-lay", kind)["must_show"] == []
+    assert garments.fill_words("a {garment} in {texture}, {other}", kind) == "a zzgarment in zzweave, {other}"
+
+
+def test_checklist_tags_filter_items(monkeypatch):
+    _patched(monkeypatch, checklist_tags=[])
+    qa_lines = compiler.compile_spec(build_spec(OVERSIZED)).qa
+    assert not any(q.startswith("Two drawcords") for q in qa_lines)
+    assert "Kangaroo pocket openings symmetrical, attached at the hem" in qa_lines
+    assert any(q.startswith("Drape matches 450 GSM") for q in qa_lines)
+
+
+def test_checklist_tags():
+    hoodie = kinds()["hoodie"]
+    assert garments.checklist_tags(load_catalogue("pullover-oversized"), hoodie) == {"hoodie", "pullover", "gsm"}
+    assert garments.checklist_tags(load_catalogue("zip"), hoodie) == {"hoodie", "zip", "gsm"}
+    assert garments.checklist_tags({"fabric_options": {}}, {"checklist_tags": ["tee"]}) == {"tee", "fabric"}
+
+
+def test_construction_parts():
+    kind = {"construction_keys": ["zip", "hood", "pockets", "seams"]}
+    cat = {"construction": {"zip": {"type": "metal zip", "finish": "TODO"}, "hood": "TODO: later", "pockets": None,
+                            "seams": "coverstitched seams"}}
+    assert garments.construction_parts(cat, kind) == ["metal zip", "coverstitched seams"]
+    cat["construction"]["zip"]["finish"] = "nickel"
+    assert garments.construction_parts(cat, kind)[0] == "metal zip, nickel finish"
+    cat["construction"]["zip"] = {"type": "TODO: confirm"}
+    assert garments.construction_parts(cat, kind) == ["coverstitched seams"]  # an unconfirmed part never reaches a prompt
+
+
+def test_segment_target_from_kind():
+    snap = json.loads((garments.ROOT / "tests" / "snapshots" / "hoodie.json").read_text(encoding="utf-8"))
+    assert qa.segment_target(kinds()["hoodie"], True) == snap["segment"]["on_model"]
+    assert qa.segment_target(kinds()["hoodie"], False) == snap["segment"]["packshot"]
+
+
+def test_kind_for_image_needs_a_logged_shot(monkeypatch, tmp_path):
+    from pipeline import ledger
+
+    monkeypatch.setattr(ledger, "find", lambda image: None)
+    with pytest.raises(CompileError, match=re.escape("zz-test-nolog.png: no logged shot")):
+        garments.kind_for_image(tmp_path / "zz-test-nolog.png")
+    monkeypatch.setattr(ledger, "find", lambda image: {"shot_id": "zz-no-such-shot"})
+    with pytest.raises(CompileError, match="no logged shot"):  # logged, but its spec is gone
+        garments.kind_for_image(tmp_path / "zz-test-nolog.png")
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps(build_spec(OVERSIZED)), encoding="utf-8")
+    monkeypatch.setattr(qa, "spec_path", lambda shot_id: spec)
+    assert garments.kind_for_image(tmp_path / "zz-test-nolog.png")["id"] == "hoodie"
+
+
+def test_cached_mask_needs_no_ledger(monkeypatch, tmp_path):
+    from pipeline import ledger
+    from PIL import Image
+
+    def boom(image):
+        raise AssertionError("a cached mask must not look the image up")
+
+    monkeypatch.setattr(ledger, "find", boom)
+    monkeypatch.setattr(qa, "MASK_CACHE", tmp_path)
+    Image.new("L", (4, 4), 255).save(tmp_path / "zz-test-cached.png")
+    image = tmp_path / "img" / "zz-test-cached.png"
+    image.parent.mkdir()
+    Image.new("RGB", (4, 4)).save(image)
+    assert qa.garment_mask(image, True)[1] == "vision (cached)"

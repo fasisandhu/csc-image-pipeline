@@ -7,6 +7,7 @@ import pytest
 from pipeline.compile import WORD_RANGE, CompileError, compile_spec, load_json
 from pipeline import specs as specs_mod
 from pipeline.specs import build_spec, colour_id, find_anchor, load_recipes, shot_id_for
+from pipeline.garments import kinds
 
 BASE = {"catalogue": "pullover-oversized", "colour": "washed-black", "gsm": 450,
         "recipe": "packshot-front", "decoration": "none"}
@@ -197,7 +198,8 @@ def test_on_model_takes_scene_and_recipe_pose():
     spec = build_spec(answers)
     assert spec["shot"]["background"] == scene["background"]
     assert spec["shot"]["lighting"] == scene["lighting"]
-    assert spec["shot"]["model"] == {"present": True, "cast": "Maya", "pose": recipe["pose"]}
+    pose = kinds()["hoodie"]["recipes"]["on-model-front"]["pose"]  # the garment kind's pose overrides the recipe's
+    assert spec["shot"]["model"] == {"present": True, "cast": "Maya", "pose": pose}
     spec = build_spec(answers, creative={"pose": "walking", "background": "x"})
     assert spec["shot"]["model"]["pose"] == "walking" and spec["shot"]["background"] == "x"
 
@@ -252,8 +254,8 @@ LAYOUT_ROLE = ("a rough layout sketch; use only its framing and pose, and take e
 
 
 def test_layout_role_takes_only_framing_and_pose():
-    from pipeline.compile import REF_ROLES, ROOT
-    assert REF_ROLES["layout"] == LAYOUT_ROLE
+    from pipeline.compile import ROOT
+    assert kinds()["hoodie"]["ref_roles"]["layout"] == LAYOUT_ROLE
     sketch = ROOT / "out" / "drafts" / f"zz-test-{uuid.uuid4().hex[:8]}.png"  # git-ignored, removed below
     sketch.parent.mkdir(parents=True, exist_ok=True)
     sketch.write_bytes(b"\x89PNG\r\n\x1a\n-test")

@@ -1,0 +1,114 @@
+{
+  "_note": "Garment kinds. Every catalogue/*.json names one in \"kind\"; the code reads a kind's wording from here instead of naming a garment. The hoodie entry copies today's code word for word (tests/snapshots/hoodie.json pins it). construction_keys: catalogue construction parts, in prompt order. checklist_tags: brand/qa_checklist.json \"when\" tags this kind supplies. repair_codes: the brand/repairs.json codes this kind uses. recipes: per-recipe overrides of brand/recipes.json (must_show, pose). logo.assumed_cm: the chest width used for logo scale while a style's measurement is TODO. alt_weight.gsm: the weight words in alt text.",
+  "kinds": {
+    "hoodie": {
+      "label": "Hoodies",
+      "noun": "hoodie",
+      "plural": "hoodies",
+      "fabric_fallback": "cotton-rich fleece",
+      "texture": "fleece",
+      "construction_keys": [
+        "zip",
+        "hood",
+        "drawcords",
+        "pockets",
+        "cuffs_hem",
+        "seams"
+      ],
+      "checklist_tags": [
+        "hoodie"
+      ],
+      "repair_codes": [
+        "drawcord_shape",
+        "drawcord_count",
+        "rib_width",
+        "shoulder_seam",
+        "pocket_shape",
+        "hood_shape",
+        "zip",
+        "hands",
+        "unintended_text",
+        "logo_text",
+        "logo_shape",
+        "logo_colour",
+        "logo_size",
+        "drape_too_thin",
+        "face",
+        "framing",
+        "colour_wrong",
+        "colour_drift"
+      ],
+      "negatives": [
+        "unintended text, letters or logos",
+        "extra, missing or uneven drawcords",
+        "extra or fused fingers",
+        "thin T-shirt-like fabric on heavy GSM"
+      ],
+      "ref_roles": {
+        "anchor": "the exact garment; match colour, rib width and hood shape",
+        "layout": "a rough layout sketch; use only its framing and pose, and take every seam, the shoulder construction, drawcords and all other garment details from the text, not from this sketch"
+      },
+      "segment": {
+        "subject": "the hoodie",
+        "worn": "the hoodie the person is wearing",
+        "parts": "each part as a separate entry: (1) body including hood and kangaroo pocket, (2) left sleeve including cuff, (3) right sleeve including cuff",
+        "worn_excludes": "skin, hands, face, hair, trousers and background"
+      },
+      "logo": {
+        "scale_measure": "chest_width",
+        "scale_words": "chest width",
+        "assumed_cm": 60,
+        "panel": "the torso panel between the two armhole seams, excluding sleeves and hood",
+        "occluders": "each drawcord with its aglet, or hands",
+        "front_placements": [
+          "left chest",
+          "centre chest"
+        ]
+      },
+      "creases": "Natural creases at the elbows and pocket.",
+      "alt_weight": {
+        "gsm": "{gsm} GSM heavyweight fleece"
+      },
+      "recipes": {
+        "packshot-front": {
+          "must_show": [
+            "both drawcords with metal aglets",
+            "the pocket openings",
+            "rib cuffs and hem"
+          ]
+        },
+        "packshot-back": {
+          "must_show": [
+            "the hood's centre seam",
+            "the full back panel",
+            "rib cuffs and hem"
+          ]
+        },
+        "on-model-front": {
+          "must_show": [
+            "the shoulder seams",
+            "both drawcords"
+          ],
+          "pose": "standing, one hand in a front pocket"
+        },
+        "on-model-back": {
+          "must_show": [
+            "the full back panel",
+            "the hood"
+          ]
+        },
+        "flat-lay": {
+          "must_show": [
+            "both drawcords with metal aglets",
+            "the pocket openings",
+            "rib cuffs and hem"
+          ]
+        }
+      },
+      "brain": {
+        "rule_example": "The hood stands up in a full, rounded shape."
+      },
+      "drawing": "#h-classic"
+    }
+  }
+}

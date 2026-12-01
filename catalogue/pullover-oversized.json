@@ -1,5 +1,6 @@
 {
   "id": "pullover-oversized",
+  "kind": "hoodie",
   "_confirm": [
     "fit wording",
     "chest_width M = 60 cm: working value approved for logo scale; replace with factory spec"

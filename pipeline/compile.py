@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .designs import NOT_CONFIRMED, design_for, is_client, is_raster, ref_png
+from .garments import CompileError, is_missing
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS_DIR = ROOT / "specs"                      # hand-written specs (tracked): never a client's
@@ -44,10 +45,6 @@ REF_ROLES = {
 }
 
 
-class CompileError(ValueError):
-    """The spec contradicts the catalogue or brand kit."""
-
-
 @dataclass
 class Compiled:
     shot_id: str
@@ -61,10 +58,6 @@ class Compiled:
     warnings: list[str] = field(default_factory=list)
     word_count: int = 0
     client: bool = False  # client artwork, or a rule from a client shot (client_rule): written only to out/prompts/
-
-
-def is_missing(value) -> bool:
-    return value is None or value == "" or (isinstance(value, str) and value.strip().upper().startswith("TODO"))
 
 
 def load_json(rel: str | Path) -> dict:

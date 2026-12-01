@@ -1,5 +1,6 @@
 {
   "id": "zip",
+  "kind": "hoodie",
   "_confirm": [
     "pockets: split front pockets"
   ],

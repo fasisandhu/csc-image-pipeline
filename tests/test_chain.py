@@ -795,3 +795,54 @@ def test_composite_only_onto_a_front_packshot(env, change):
     drain(Worker(db.connect, runner=env.runner))
     assert steps(jid)[-1]["result"]["next"] == "composite" and env.composites == []
     assert job(jid)["review"] == "needs_person" and job(jid)["review_reason"] == worker_mod.NO_SOURCE
+
+
+# --- size-only logo faults go straight to the real artwork (owner's call, 2026-12-02) ------------
+
+LOGO_SIZE = {"result": "fail", "decorations": [{"placement": "centre chest", "found": True, "codes": ["logo_size"]}]}
+LOGO_SIZE_AND_TEXT = {"result": "fail",
+                      "decorations": [{"placement": "centre chest", "found": True, "codes": ["logo_size", "logo_text"]}]}
+
+
+def test_size_only_logo_fault_skips_the_repair_and_composites(env):
+    """A vector logo that is right except its size, on a front packshot with an approved reference packshot: the
+    real artwork is placed at once, with no paid AI repair first."""
+    anchor_final = approved_anchor(env)
+    env.script = [{"logo": LOGO_SIZE}]
+    jid = make_final(LOGO_SID)
+    drain(Worker(db.connect, runner=env.runner))
+    assert [k for k, _ in kinds(jid)] == ["check", "composite", "check"]
+    assert env.repairs == [] and len(env.composites) == 1
+    comp = steps(jid)[1]
+    assert comp["input"] == anchor_final and comp["code"] == "logo_size" and comp["cost_usd"] == 0.0
+    assert job(jid)["review"] == "ready"
+
+
+def test_size_only_logo_fault_still_repairs_when_it_cant_be_placed(env):
+    """No approved reference packshot: placing isn't possible, so the AI repair runs as before (not a person)."""
+    env.script = [{"logo": LOGO_SIZE}]
+    jid = make_final(LOGO_SID)
+    drain(Worker(db.connect, runner=env.runner))
+    assert [k for k, _ in kinds(jid)][:2] == ["check", "repair"]
+    assert len(env.repairs) == 1 and env.repairs[0]["extra"]["reason_code"] == "logo_size" and env.composites == []
+
+
+def test_size_only_logo_fault_on_model_still_repairs(env):
+    """On-model shots can't take the real artwork (it goes onto the plain front packshot), so they keep the repair."""
+    approved_anchor(env)
+    spec = json.loads((ROOT / "specs" / f"{LOGO_SID}.json").read_text(encoding="utf-8"))
+    spec["shot"]["model"] = {"present": True, "cast": "Maya", "pose": "standing relaxed"}
+    with closing(db.connect()) as conn:
+        jid = db.create_job(conn, "owner", "final", {}, spec, {"base_usd": 0.1})
+    env.script = [{"logo": LOGO_SIZE}]
+    drain(Worker(db.connect, runner=env.runner))
+    assert [k for k, _ in kinds(jid)][:2] == ["check", "repair"] and env.composites == []
+
+
+def test_size_and_text_fault_still_repairs_first(env):
+    """Only a size-only fault skips the repair: with the text wrong as well, the one logo repair comes first."""
+    approved_anchor(env)
+    env.script = [{"logo": LOGO_SIZE_AND_TEXT}]
+    jid = make_final(LOGO_SID)
+    drain(Worker(db.connect, runner=env.runner))
+    assert [k for k, _ in kinds(jid)][:2] == ["check", "repair"] and len(env.repairs) == 1

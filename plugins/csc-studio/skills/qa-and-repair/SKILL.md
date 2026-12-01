@@ -24,7 +24,7 @@ Run from the workspace root with the project venv's Python (`PY=.venv/Scripts/py
 |---|---|
 | `approve` | add to the contact sheet (finish-and-export) |
 | `finish colour_drift` | `$PY -m pipeline.finish colour <image>`, then QA the `_cc` file |
-| `repair <code>` | `$PY -m pipeline.repair <image> --reason <code>`, then QA the new file |
+| `repair <code>` | `$PY -m pipeline.repair <image> --reason <code>`, then QA the new file. For `repair logo_size` as the only fault on a logo that can be composited, use verify-logos to composite instead |
 | `composite <code>` | logo failed after one repair: use verify-logos to composite |
 | `regenerate` | new final with `pipeline.generate` (generate-shots) |
 | `flag` | stop; show the user the shot's history; they decide |

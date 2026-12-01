@@ -200,7 +200,7 @@ Facts come from `catalogue/` and `brand/`, never invented. The spec references c
 8. **Logo:**
    - generate with the logo attached (Pro);
    - verify: text read by Gemini vision (`gemini-3.8-flash`, not pytesseract; must match exactly), outline match for shape (rigid alignment, IoU threshold in `brand/qa_checklist.json`, calibrated on few samples so far), ink colour difference, and size against the placement;
-   - repair once;
+   - repair once. Exception (my call, 2026-12-02): when size is the only fault and the logo can be composited (vector artwork, a front packshot with a chest logo, an approved reference packshot), skip the repair and composite straight away;
    - if it still fails, composite: detect the patch, perspective warp, displacement map from the fabric, then a finish preset (print, flat embroidery, 3D puff).
 9. **Finish:**
    - background clean-up for packshots;

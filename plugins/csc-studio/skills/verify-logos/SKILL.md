@@ -32,7 +32,7 @@ Checks: text read by vision must match exactly; outline IoU at least `min_iou`; 
 
 ## Repair once, then composite
 
-1. First failure: `$PY -m pipeline.repair <image> --reason <logo_code>` (the artwork is attached automatically), then verify again.
+1. First failure: `$PY -m pipeline.repair <image> --reason <logo_code>` (the artwork is attached automatically), then verify again. Exception: if `logo_size` is the only fault and step 2 is possible (vector artwork, a front packshot with a chest logo, an approved plain render to place it on), skip the repair and go straight to step 2. The owner decided this on 2026-12-02: a size-only repair tends to make the logo worse.
 2. Second failure, vector artwork only: composite the real artwork onto an approved plain render of the same garment, logged under the logo shot:
    ```
    $PY -m pipeline.logo composite <plain image> --design <id> --as-shot <logo shot_id>
@@ -43,6 +43,6 @@ Checks: text read by vision must match exactly; outline IoU at least `min_iou`; 
 ## Common mistakes
 
 - Accepting a logo whose text reads correctly at thumbnail size without running verify.
-- Repairing a logo twice. The rule is one repair, then composite.
+- Repairing a logo twice. The rule is one repair, then composite (no repair at all for a size-only fault that can be composited).
 - Compositing onto a render that already has a logo on it.
 - Compositing raster client artwork: `composite` refuses it, and a composite of it never clears the gate.

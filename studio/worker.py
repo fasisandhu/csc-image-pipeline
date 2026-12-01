@@ -143,6 +143,12 @@ def front_packshot(spec: dict) -> bool:
             and bool(decos) and all(d["placement"] in FRONT_PLACEMENTS for d in decos))
 
 
+def _repair_codes(codes: list[str]) -> set[str]:
+    """The check's faults that brand/repairs.json fixes with an AI repair (not a regeneration or a free finish)."""
+    fixes = load_json("brand/repairs.json")["codes"]
+    return {c for c in codes if fixes.get(c, {"fix": "regenerate"})["fix"] == "repair"}
+
+
 def _composite_made(entry: dict) -> bool:
     """Whether a render is a studio logo composite, or made from one (its colour correction, a repair): a
     composite is its own root (finish._derived own_root)."""
@@ -317,25 +323,37 @@ class Worker:
         if _composite_made(entry):  # the real artwork is never repaired or replaced automatically
             return "needs_person", COMPOSITE_FAULT, None
         if action == "repair":
+            if code == "logo_size" and _repair_codes(r["codes"]) == {"logo_size"}:
+                refusal, source = self._placement(conn, job, spec)
+                if refusal is None:  # owner's call (2026-12-02): size alone is wrong, so place the real artwork now
+                    return "fixing", None, ("composite", qa.rel(source), code)
             return "fixing", None, ("repair", None, code)
         if action == "regenerate":
             if "face" in r["codes"] and not has_face_reference(spec):
                 return "needs_person", FACE_UNCHECKED, None
             return "fixing", None, ("regenerate", None, None)
         if action == "composite":
-            rendered = logo.rendered_decorations(spec)
-            if any(is_raster(d["artwork"]) for d in rendered):  # never placed from the file
-                return "needs_person", NEEDS_VECTOR, None
-            refusal = next(filter(None, (logo.placement_refusal(d["artwork"]) for d in rendered)), None)
-            if refusal:  # e.g. live text (LIVE_TEXT_NEVER_PLACED): a person asks the client for another file
+            refusal, source = self._placement(conn, job, spec)
+            if refusal:
                 return "needs_person", refusal, None
-            if any(s["kind"] == "composite" for s in db.steps_for(conn, job["id"])):  # one per job
-                return "needs_person", COMPOSITE_FAULT, None
-            source = anchor_source(spec) if front_packshot(spec) else None
-            if source is None:
-                return "needs_person", NO_SOURCE, None
             return "fixing", None, ("composite", qa.rel(source), code)
         return "needs_person", LIMITS_USED, None  # flag
+
+    def _placement(self, conn, job: dict, spec: dict) -> tuple[str | None, Path | None]:
+        """(refusal, source) for placing the shot's real artwork: a refusal in plain words, or None and the approved
+        reference packshot render to place it on."""
+        rendered = logo.rendered_decorations(spec)
+        if any(is_raster(d["artwork"]) for d in rendered):  # never placed from the file
+            return NEEDS_VECTOR, None
+        refusal = next(filter(None, (logo.placement_refusal(d["artwork"]) for d in rendered)), None)
+        if refusal:  # e.g. live text (LIVE_TEXT_NEVER_PLACED): a person asks the client for another file
+            return refusal, None
+        if any(s["kind"] == "composite" for s in db.steps_for(conn, job["id"])):  # one per job
+            return COMPOSITE_FAULT, None
+        source = anchor_source(spec) if front_packshot(spec) else None
+        if source is None:
+            return NO_SOURCE, None
+        return None, source
 
     def _repair(self, step: dict, job: dict) -> Outcome:
         """A paid one-change edit: routed first on the tier it will run on; a route other than "run" stops here."""

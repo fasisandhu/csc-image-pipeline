@@ -40,6 +40,7 @@ Every image with a client logo gets the same checks as our sample designs: its t
 
 - If the logo fails, Studio repairs it once and checks it again.
 - If it still fails, a vector logo (SVG or PDF) is placed from the client's real file onto the approved reference packshot, for a front packshot with a chest logo.
+- If the only problem is the logo's size, and it can be placed that way, Studio skips the repair and places the real file straight away.
 - A raster logo is never placed from the file. The image shows **Needs a person**, and that person asks the client for a vector file.
 
 An image whose logo did not pass its check cannot be approved or exported.

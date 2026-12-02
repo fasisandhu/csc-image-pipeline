@@ -96,6 +96,18 @@ def test_style_note_and_catalogue_warning_agree(client):
     assert "tee-boxy" in seen[False] and "jacket-bomber" in seen[True]  # both cases are exercised
 
 
+def test_working_values_still_named_in_the_preview(client):
+    """A `_confirm` working value goes into the image as it is: the preview still says so, in its own words, so it
+    never contradicts the tile's "images show only what's confirmed" note."""
+    from studio.notes import WORKING_NOTE
+
+    for cid, cat in catalogues().items():
+        answers = {"purpose": "website", "catalogue": cid, "colour": "navy",
+                   weight_key(cat): weight_options(cat)[0]["value"], "recipe": "packshot-front", "decoration": "none"}
+        body = client.post("/api/preview", json={"answers": answers}).json()
+        assert (WORKING_NOTE in body["warnings"]) == bool(cat.get("_confirm")), cid
+
+
 # --- R1: a hand-typed repair code of another kind is refused before anything is formatted ------------------------
 def test_repair_refuses_a_code_of_another_kind():
     import pytest

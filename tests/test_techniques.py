@@ -25,7 +25,7 @@ from studio import worker as worker_mod
 from studio.app import BadAnswers, checked
 from studio.worker import NeedsPerson, Worker
 
-from test_review_api import client, env, post, steps  # noqa: F401  (fixtures)
+from test_review_api import LOGO_REFUSED, client, env, logo_result, post, steps  # noqa: F401  (fixtures)
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTE = "Sublimation is dyed into the fabric, so it can't be placed from the file."
@@ -278,6 +278,36 @@ def test_ask_for_a_change_never_composites_sublimation(env, client, vision, monk
         assert Worker(db.connect)._decide(conn, step, job, COMPOSITE) == ("needs_person", PERSON, None)
         assert Worker(db.connect)._decide(conn, step, job, SIZE_ONLY) == ("fixing", None, ("repair", None, "logo_size"))
     assert "composite" not in [s["kind"] for s in steps(shot.id)] and FakeVision.made == 0
+
+
+def test_studio_never_approves_or_exports_a_sublimation_composite(env, client):
+    """A composite of a sublimation shot that somehow passed its check is the studio's 409 on approve and export, with
+    the review left as it was; the same composite of a puff-print shot is approved."""
+    anchor = env.final(TEE_PLAIN)
+    for answers, cleared in ((SUBLIMATED, False), (PUFF, True)):
+        shot = env.final(answers, review="needs_person", result=logo_result(["logo_text"]), size=(820, 1025))
+        placed = env.image("finals", f"{shot.sid}_final_logo-s1", size=(820, 1025))
+        env.record({"shot_id": shot.sid, "provider": "local", "phase": "finish", "op": "composite", "status": "ok",
+                    "file": placed, "source": anchor.file, "root": placed, "cost_usd": 0.0,
+                    "composite": {"artwork": ART, "placement": "centre chest"}})
+        env.step(shot.id, "composite", anchor.file, placed)
+        env.step(shot.id, "check", placed, placed, result=logo_result())
+        with closing(db.connect()) as conn:
+            db.set_review(conn, shot.id, "ready")
+        item = client.get(f"/api/reviews/{shot.id}").json()
+        assert item["latest"] == placed and item["actions"]["approve"] is cleared, answers["technique"]
+        if cleared:
+            assert post(client, shot.id, "approve").status_code == 200
+            continue
+        assert item["logo_note"] == LOGO_REFUSED["error"]
+        r = post(client, shot.id, "approve", {"note": "looks fine"})
+        assert (r.status_code, r.json()) == (409, LOGO_REFUSED)
+        env.record({"event": "approved", "file": placed, "shot_id": shot.sid, "by": "user", "note": "cli"})
+        r = client.post(f"/api/library/{shot.id}/export", json={"pdf": False})
+        assert (r.status_code, r.json()) == (409, LOGO_REFUSED)
+        with closing(db.connect()) as conn:
+            assert db.get_job(conn, shot.id)["review"] == "ready"
+        assert not (ROOT / "out" / "export" / shot.sid).exists()
 
 
 # --- F1: an unknown shoulder is left out of the checklist ------------------------------------------------------------

@@ -23,9 +23,9 @@
     },
     {
       "id": "shoulder_unconfirmed",
-      "when": "hoodie+!shoulder",
+      "when": "hoodie+zip+!shoulder",
       "text": "Shoulder seam matches the fit (unknown)",
-      "_note": "The full-zip hoodie's pinned line (tests/snapshots/hoodie.json), kept word for word until the owner rules on it; every other kind leaves an unconfirmed shoulder out."
+      "_note": "The full-zip hoodie's pinned line (tests/snapshots/hoodie.json), kept word for word until the owner rules on it; every other style leaves an unconfirmed shoulder out."
     },
     {
       "id": "pocket",

@@ -282,3 +282,98 @@ def test_a_missing_weight_names_the_one_the_style_needs(fabric_style):
         build_spec({k: v for k, v in ZZ.items() if k != "fabric"})
     with pytest.raises(CompileError, match="give gsm for pullover-oversized"):
         build_spec({**{k: v for k, v in OLIVE_380.items() if k != "gsm"}, "fabric": "zz-canvas"})
+
+
+# --- fix round 1 ------------------------------------------------------------------------------------------------------
+def test_fabric_option_needs_a_name_and_a_look(fabric_style):
+    zz = garments.load_catalogue("zz-canvas")
+    for broken in ({"id": "zz-canvas", "look": "heavy"}, {"id": "zz-canvas", "name": "zz canvas"},
+                   {"id": "zz-canvas", "name": " ", "look": "heavy"}, {"id": "zz-canvas", "name": "n", "look": 7}):
+        with pytest.raises(CompileError, match="fabric 'zz-canvas' needs a name and a look"):
+            weight_options({**zz, "fabric_options": [broken]})
+
+
+@pytest.fixture
+def studio_api(fabric_style, monkeypatch, tmp_path):
+    """The studio app on a temporary job store and an empty ledger; nothing is generated."""
+    from fastapi.testclient import TestClient
+
+    from pipeline import generate
+    from studio import app as app_mod
+    from studio import db
+    from studio import library
+    from studio import worker as worker_mod
+
+    for k in ("GEMINI_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"):
+        monkeypatch.setenv(k, "test")  # the router needs a key name set; no call is made
+    log: list[dict] = []
+    monkeypatch.setattr(ledger, "entries", lambda: log)
+    monkeypatch.setattr(ledger, "record", lambda e: log.append(e) or e)
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "studio.db")
+    monkeypatch.setattr(worker_mod, "SPEC_DIR", tmp_path / "specs")
+    monkeypatch.setattr(library, "ANCHORS_DIR", tmp_path / "anchors")
+    monkeypatch.setattr(generate, "run_route", lambda c, r: pytest.fail("a test generated an image"))
+    return TestClient(app_mod.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+
+
+def test_preview_and_jobs_refuse_an_unoffered_fabric_and_drop_a_leftover_gsm(studio_api):
+    from contextlib import closing
+
+    from studio import db
+
+    answers = {**ZZ, "purpose": "website"}
+    for path in ("/api/preview", "/api/jobs"):
+        r = studio_api.post(path, json={"answers": {**answers, "fabric": "silk"}, "kind": "drafts"})
+        assert r.status_code == 422 and "fabric" in r.json()["error"], (path, r.text)
+    r = studio_api.post("/api/preview", json={"answers": {**answers, "gsm": 450}})
+    assert r.status_code == 200, r.text
+    assert r.json()["shot_id"] == shot_id_for(ZZ) and "GSM" not in r.json()["prompt"]
+    r = studio_api.post("/api/jobs", json={"answers": {**answers, "gsm": 450}, "kind": "drafts"})
+    assert r.status_code == 201, r.text
+    with closing(db.connect()) as conn:
+        (job,) = [db.get_job(conn, j["id"]) for j in db.list_jobs(conn, "owner")]
+    assert job["answers"] == answers
+    assert job["spec"]["shot"]["garment"] == {"catalogue": "zz-canvas", "colour": "olive", "fabric": "zz-canvas"}
+
+
+def test_review_list_survives_a_style_that_no_longer_resolves(studio_api, monkeypatch):
+    """A stored plain front packshot whose style was retired, or whose style now takes the other weight, shows in
+    the Review tab with no reference-packshot button; it never breaks the list or the button's endpoint."""
+    from contextlib import closing
+
+    from studio import db, library
+
+    files = {}
+
+    def done_final(answers: dict, garment: dict | None = None) -> int:
+        spec = build_spec(answers)
+        if garment is not None:
+            spec["shot"]["garment"] = garment
+        file = f"out/finals/zz-test-{len(files)}_final.jpg"  # never written: in_finals is faked below
+        files[file] = {"shot_id": spec["shot"]["shot_id"], "file": file, "phase": "final", "status": "ok"}
+        with closing(db.connect()) as conn:
+            jid = db.create_job(conn, "owner", "final", answers, spec, {"base_usd": 0.1})
+            db.complete_final(conn, jid, {"files": [file], "cost_usd": 0.1}, file)
+            db.set_review(conn, jid, "ready")
+        return jid
+
+    monkeypatch.setattr(ledger, "find", lambda file: files.get(str(file).removeprefix(str(garments.ROOT) + "/")))
+    monkeypatch.setattr(library, "in_finals", lambda path: bool(path))
+    good = done_final(OLIVE_380)
+    retired = done_final({**OLIVE_380, "catalogue": "pullover-classic"},
+                         {"catalogue": "zz-retired", "colour": "olive", "gsm": 380})
+    moved = done_final(ZZ, {"catalogue": "zz-canvas", "colour": "olive", "gsm": 450})  # sold by GSM when made
+    r = studio_api.get("/api/reviews")
+    assert r.status_code == 200, r.text
+    items = {i["id"]: i for i in r.json()["items"]}
+    assert set(items) == {good, retired, moved}
+    assert items[good]["actions"]["anchor"] is True and items[good]["anchor_note"] is None
+    for jid in (retired, moved):
+        assert items[jid]["actions"]["anchor"] is False and items[jid]["actions"]["anchor_exists"] is False
+        assert items[jid]["anchor_note"] == library.NO_STYLE
+        assert studio_api.get(f"/api/reviews/{jid}").status_code == 200
+        r = studio_api.post(f"/api/reviews/{jid}/anchor", json={"replace": True})
+        assert r.status_code == 409 and r.json()["error"] == library.NO_STYLE
+    assert not (library.ANCHORS_DIR).exists()
+    with closing(db.connect()) as conn:
+        assert library.anchor_exists(db.get_job(conn, retired)["spec"]) is False

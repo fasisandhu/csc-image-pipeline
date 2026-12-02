@@ -137,6 +137,8 @@ def weight_options(cat: dict) -> list[dict]:
         if not isinstance(f.get("id"), str) or not _FABRIC_ID.fullmatch(f["id"]):
             raise CompileError(f"catalogue {cat.get('id')!r}: fabric id {f.get('id')!r} must be lower-case letters, "
                                "digits and hyphens, starting with a letter")
+        if not all(isinstance(f.get(k), str) and f[k].strip() for k in ("name", "look")):
+            raise CompileError(f"catalogue {cat.get('id')!r}: fabric {f['id']!r} needs a name and a look")
         out.append({"id": f["id"], "value": f["id"], "label": f["name"], "look": f["look"]})
     return out
 

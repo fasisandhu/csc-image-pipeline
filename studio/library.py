@@ -51,6 +51,9 @@ FROM_SKETCH = ("This image was built on a sketch, so it cannot become a referenc
 FROM_COMPOSITE = "A logo placement cannot become a reference packshot."
 NO_RECORD = "This image has no generation record, so it cannot become a reference packshot."
 SET_ASIDE = "This image was set aside by the checks, so it cannot become a reference packshot."
+# a stored shot whose style was retired, or whose style now takes the other weight (GSM or a named fabric)
+NO_STYLE = ("This image's style or fabric weight is no longer in our catalogue, "
+            "so it cannot become a reference packshot.")
 LOGO_NOT_CLEARED = "The logo on this image did not pass its check. Ask for a change, or reject it."
 
 
@@ -169,7 +172,8 @@ def in_finals(path: str | None) -> bool:
 def anchor_refusal(job: dict, latest: str | None, entry: dict | None) -> str | None:
     """Why this job's latest image cannot become its colour's reference packshot, in plain words; None if it can.
     Only a plain packshot-front final made without a sketch, from a logged render in out/finals (not one the checks
-    set aside) that is no logo placement. Every later shot of the colour copies it as "the exact garment"."""
+    set aside) that is no logo placement, of a style and weight still in the catalogue. Every later shot of the
+    colour copies it as "the exact garment"."""
     answers = job.get("answers") or {}
     shot = (job.get("spec") or {}).get("shot") or {}
     if answers.get("recipe") != FRONT or answers.get("decoration") != "none" or shot.get("decoration"):
@@ -182,11 +186,21 @@ def anchor_refusal(job: dict, latest: str | None, entry: dict | None) -> str | N
         return NO_RECORD
     if _composite_made(entry):
         return FROM_COMPOSITE
+    try:
+        anchor_name(job.get("spec") or {})
+    except (KeyError, TypeError, ValueError):  # CompileError is a ValueError
+        return NO_STYLE
     return None
 
 
 def anchor_exists(spec: dict) -> bool:
-    return (ANCHORS_DIR / anchor_name(spec)).exists()
+    """Whether the style, colour and weight's reference packshot file exists; False when the stored spec no longer
+    resolves to a style and weight, so one stale job never breaks the Review list."""
+    try:
+        name = anchor_name(spec)
+    except (KeyError, TypeError, ValueError):  # CompileError is a ValueError
+        return False
+    return (ANCHORS_DIR / name).exists()
 
 
 def publish_anchor(image: Path, name: str, replace: bool, record: Callable[[bool], None]) -> bool | None:

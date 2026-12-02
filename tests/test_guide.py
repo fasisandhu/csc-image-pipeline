@@ -17,6 +17,9 @@ def test_checks_page_uses_live_thresholds():
     for s in ("under 5", "15", "70%", "125%", "2 repairs"):
         assert s in page
     assert "{{" not in page
+    # final fix wave R3: the assumed chest width a logo's size is judged against, from brand/garment_kinds.json
+    assumed = {k["logo"]["assumed_cm"] for k in load_json("brand/garment_kinds.json")["kinds"].values()}
+    assert assumed == {60} and "an assumed 60 cm chest width" in page
 
 
 def test_guide_claims_match_what_runs_today():

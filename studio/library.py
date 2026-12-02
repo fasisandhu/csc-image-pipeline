@@ -41,6 +41,8 @@ FRONT = "packshot-front"
 CHANGE_LABELS = {"unintended_text": "Remove stray text"}
 # A logo measurement verify could not make (its decoration's `unmeasured`), in plain words.
 UNMEASURED_WORDS = {"size": "size", "ink": "colours"}
+# a logo check sized against the kind's assumed chest width (logo.verify chest_cm_assumed): said with the number
+ASSUMED_CHEST = "its size is judged against an assumed {width}chest width, which the factory still has to confirm"
 UNKNOWN_CLIENT = "Unknown client"  # client artwork whose registry entry is gone
 KIND_LABELS = {"packshot": "Packshot", "on_model": "On model"}
 SCOPE_LABELS = {"all": "All images", "packshot": "Packshots", "on_model": "On-model"}
@@ -302,10 +304,30 @@ def _text_words(stray: dict | None) -> dict | None:
     return {"ok": stray.get("result") == "pass", "found": found, "words": words}
 
 
-def _logo_words(verdict: dict | None) -> list[dict]:
+def _assumed_chest(deco: dict, spec: dict | None) -> str | None:
+    """The width words of ASSUMED_CHEST ("60 cm ") when a found decoration's size was judged against an assumed chest
+    width, else None: the number the check recorded (`chest_cm`), else, for a check from before it was recorded, the
+    style's own while it is still assumed (garments.logo_scale), else no number. A stale style is no error here."""
+    if not deco.get("found") or not deco.get("chest_cm_assumed"):
+        return None
+    cm = deco.get("chest_cm")
+    if not isinstance(cm, (int, float)) or isinstance(cm, bool):
+        try:
+            cat = garments.load_catalogue(spec["shot"]["garment"]["catalogue"])
+            cm, assumed = garments.logo_scale(cat, garments.kind_of(cat))
+        except (CompileError, KeyError, TypeError):
+            cm, assumed = None, False
+        if not assumed:
+            cm = None
+    return f"{cm:g} cm " if cm else ""
+
+
+def _logo_words(verdict: dict | None, spec: dict | None = None) -> list[dict]:
     """Each decoration of a logo check in plain words, by the gate's rule (logo.decoration_passed): a size or ink
     never measured is a fault even with no reason code (a check from before verify failed those). What verify says
-    it could not measure (`unmeasured`) is named too: "…: the logo size; its size could not be measured"."""
+    it could not measure (`unmeasured`) is named too: "…: the logo size; its size could not be measured". A size
+    judged against an assumed chest width says so, with the number (ASSUMED_CHEST); `spec` is the shot's, for a check
+    that recorded no number."""
     out = []
     for d in (verdict or {}).get("decorations") or []:
         faults = [code_words(c) for c in [*(d.get("codes") or []), *logo.unmeasured_codes(d)]]
@@ -316,12 +338,15 @@ def _logo_words(verdict: dict | None) -> list[dict]:
             words = "The logo matches" if not faults else "The logo needs a look: " + ", ".join(faults)
             if faults and unmeasured:
                 words += f"; its {' and '.join(unmeasured)} could not be measured"
+            width = _assumed_chest(d, spec) if "size" not in (d.get("unmeasured") or []) else None
+            if width is not None:
+                words += "; " + ASSUMED_CHEST.format(width=width)
         out.append({"placement": d.get("placement"), "ok": logo.decoration_passed(d),
                     "box": d.get("box"), "words": words})
     return out
 
 
-def checks_summary(steps: list[dict], latest: str | None) -> dict | None:
+def checks_summary(steps: list[dict], latest: str | None, spec: dict | None = None) -> dict | None:
     """The latest image's check in plain words, or None while it has none: the colour, stray text, logo and each
     AI-review line, plus the faults earlier checks in this chain found that this one no longer finds ("fixed")."""
     done = [s for s in steps if s["kind"] == "check" and s["status"] == "done" and s.get("result")]
@@ -338,7 +363,7 @@ def checks_summary(steps: list[dict], latest: str | None) -> dict | None:
         "reason": _public(r.get("reason")),
         "colour": _colour_words(r.get("colour"), tolerance),
         "text": _text_words(r.get("stray")),
-        "logo": _logo_words(r.get("logo")),
+        "logo": _logo_words(r.get("logo"), spec),
         "lines": [{"text": _words(line.get("text")), "ok": line.get("ok"), "note": _words(line.get("note") or ""),
                    "fault": code_words(line.get("code"))} for line in visual.get("lines") or []],
         "visual_error": _public(visual.get("error")),
@@ -402,7 +427,7 @@ def review_item(job: dict, steps: list[dict]) -> dict:
         "logo_note": LOGO_NOT_CLEARED if open_ and not logo_ok else None,
         "latest": served(latest), "images": [served(i) for i in chain_images(job, steps)],
         "steps": [_step(s) for s in steps],
-        "checks": checks_summary(steps, latest),
+        "checks": checks_summary(steps, latest, spec),
         "limits_left": limits,
         "cost_usd": cost_so_far(job, steps),
         "actions": {

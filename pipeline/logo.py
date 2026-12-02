@@ -205,7 +205,8 @@ def verify(image: Path) -> dict:
                         "text_read": hit.get("text", ""), "text_expected": expected, "text_ok": text_ok,
                         "iou": round(iou, 3), "ink_de": None if ink_de is None else round(ink_de, 2),
                         "size_cm_est": None if est_cm is None else round(est_cm, 1), "size_cm_spec": deco["size_cm"],
-                        "chest_cm_assumed": chest_assumed, "unmeasured": unmeasured, "codes": codes})
+                        "chest_cm": chest_cm, "chest_cm_assumed": chest_assumed, "unmeasured": unmeasured,
+                        "codes": codes})
     verdict = {"result": "pass" if results and not any(r["codes"] for r in results) else "fail", "decorations": results}
     ledger.record({"event": "logo_verify", "file": rel(image), "shot_id": entry["shot_id"], **verdict})
     return verdict

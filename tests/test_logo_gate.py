@@ -483,3 +483,15 @@ def test_composite_names_a_missing_spec(env):
     unlogged = env.image("zz-test-unlogged-f2", size=(400, 500))
     with pytest.raises(logo.LogoError, match="no logged shot"):
         logo.composite(unlogged, art, "centre chest", 22, "3d_puff")
+
+
+def test_verify_records_the_chest_it_measured_against(env, vision, monkeypatch):
+    """Final fix wave R3: each found decoration records the chest width its size was judged against, and whether that
+    width is the kind's assumed one, so the Review tab can say so with the number."""
+    monkeypatch.setattr(logo, "outline_iou", lambda crop, alpha: (0.9, np.ones(crop.shape[:2], np.uint8)))
+    real = env.shot(size=(800, 1000), colour=INK, suffix=".png")  # the oversized pullover: a measured chest
+    (d,) = logo.verify(real.path)["decorations"]
+    assert (d["chest_cm"], d["chest_cm_assumed"]) == (60.0, False)
+    assumed = env.shot({**DECORATED, "catalogue": "pullover-classic"}, size=(800, 1000), colour=INK, suffix=".png")
+    (d,) = logo.verify(assumed.path)["decorations"]
+    assert (d["chest_cm"], d["chest_cm_assumed"]) == (60.0, True)

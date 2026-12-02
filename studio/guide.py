@@ -45,6 +45,8 @@ def values() -> dict[str, str]:
         "colour.drift_max": _num(qa["colour"]["drift_max"]),
         "logo.size_low_pct": _num(round(qa["logo"]["size_low"] * 100)),
         "logo.size_high_pct": _num(round(qa["logo"]["size_high"] * 100)),
+        # the chest width a logo's size is judged against while a style's own is unconfirmed (each kind's logo.assumed_cm)
+        "logo.assumed_chest_cm": _listed(dict.fromkeys(_num(k["logo"]["assumed_cm"]) for k in garments.kinds().values())),
         "limits.repairs_per_render": _num(lim["repairs_per_render"]),
         "limits.regenerations_per_shot": _num(lim["regenerations_per_shot"]),
         "limits.colour_corrections_per_render": _num(COLOUR_CORRECTIONS_PER_RENDER),  # free; the chain's own cap

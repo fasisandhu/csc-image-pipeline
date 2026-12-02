@@ -1142,3 +1142,37 @@ def test_ledger_snapshot_reads_the_log_once(monkeypatch, tmp_path):
             f.write(json.dumps({"n": 2}) + "\n")
         assert ledger.entries() is first and [e["n"] for e in first] == [1]
     assert [e["n"] for e in ledger.entries()] == [1, 2]
+
+
+ASSUMED_CHEST = ("its size is judged against an assumed {cm} cm chest width, which the factory still has to "
+                 "confirm")
+
+
+def test_logo_words_name_an_assumed_chest(env, client):
+    """Final fix wave R3: a logo check whose size was judged against the kind's assumed chest width says so in plain
+    words with the number: the one the check recorded, else the style's from data (a check from before the number was
+    recorded). A measured chest adds nothing."""
+    def assumed(**extra):
+        result = logo_result()
+        result["logo"]["decorations"][0].update(chest_cm_assumed=True, **extra)
+        return result
+
+    j = env.final(DECORATED, result=assumed(chest_cm=60.0))
+    (words,) = client.get(f"/api/reviews/{j.id}").json()["checks"]["logo"]
+    assert words["words"] == "The logo matches; " + ASSUMED_CHEST.format(cm=60) and words["ok"] is True
+
+    classic = {**DECORATED, "catalogue": "pullover-classic"}  # no recorded number: the style's own, from data
+    j = env.final(classic, result=assumed())
+    (words,) = client.get(f"/api/reviews/{j.id}").json()["checks"]["logo"]
+    assert words["words"] == "The logo matches; " + ASSUMED_CHEST.format(cm=garments.kinds()["hoodie"]["logo"]["assumed_cm"])
+
+    j = env.final(classic, review="needs_person", reason="please look", result={
+        **logo_result(["logo_size"]),
+        "logo": {"result": "fail", "decorations": [{"placement": "centre chest", "found": True, "codes": ["logo_size"],
+                                                     "size_cm_est": 30.1, "ink_de": 1.8, "chest_cm": 60.0,
+                                                     "chest_cm_assumed": True}]}})
+    (words,) = client.get(f"/api/reviews/{j.id}").json()["checks"]["logo"]
+    assert words["words"] == "The logo needs a look: the logo size; " + ASSUMED_CHEST.format(cm=60)
+
+    j = env.final(DECORATED, result=logo_result())  # measured, or never flagged: the words are as they were
+    assert client.get(f"/api/reviews/{j.id}").json()["checks"]["logo"][0]["words"] == "The logo matches"

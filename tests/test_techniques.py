@@ -15,8 +15,9 @@ import numpy as np
 import pytest
 
 import test_hoodie_snapshot as snapshot
-from pipeline import clients, garments, ledger, logo
+from pipeline import clients, finish, garments, ledger, logo
 from pipeline.compile import CompileError, compile_spec, load_json
+from pipeline.designs import design_for
 from pipeline.providers import vision as vision_mod
 from pipeline.providers.vision import VisionResult
 from pipeline.specs import build_spec, longest_answers, longest_prompt_words
@@ -140,6 +141,29 @@ def test_puff_print_prompt_and_preset(env, monkeypatch, tmp_path):
     # and a puff-print composite of the shot's own design on a plain render clears the gate
     comp = composite_entry(env, shot, anchor.file)
     assert logo.gate(ROOT / comp, shot.spec) is None
+
+
+def test_logo_cli_preset_follows_the_as_shot_technique(env, monkeypatch):
+    """Final fix wave P3: with no --preset, the logo CLI finishes the composite as the shot it is logged under was
+    decorated (preset_for its technique), not as the design's suggested technique; --preset still wins."""
+    anchor, shot = env.final(TEE_PLAIN), env.final(PUFF)
+    assert design_for("oakmere-athletic")["suggested"]["technique"] == "3D puff embroidery"  # would give 3d_puff
+    seen = []
+
+    def composite(image, artwork, placement, size_cm, preset, geometry=None):
+        seen.append(preset)
+        return np.zeros((8, 8, 3), np.float32), {"artwork": artwork, "placement": placement, "size_cm": size_cm,
+                                                 "preset": preset, "px_per_cm": 1.0, "chest_cm": 60.0,
+                                                 "chest_cm_assumed": True}
+    monkeypatch.setattr(logo, "composite", composite)
+    monkeypatch.setattr(finish, "_derived", lambda *a, **k: ROOT / anchor.file)  # nothing written
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    for preset, want in (([], "puff_print"), (["--preset", "print"], "print")):
+        monkeypatch.setattr(sys, "argv", ["pipeline.logo", "composite", str(ROOT / anchor.file), "--design",
+                                          "oakmere-athletic", "--placement", "centre chest", "--size-cm", "22",
+                                          "--as-shot", shot.sid, *preset])
+        assert logo.main() == 0
+        assert seen[-1] == want, preset
 
 
 def test_hoodie_snapshot_unchanged(monkeypatch, tmp_path):

@@ -597,7 +597,6 @@ def _run() -> int:
     artwork = design.get("file", args.design)
     placement = args.placement or design.get("suggested", {}).get("placement")
     size_cm = args.size_cm or design.get("suggested", {}).get("size_cm")
-    preset = args.preset or preset_for(design.get("suggested", {}).get("technique", ""))
     source, spec = _spec_for(image)
     # the words the scale warning uses, from the image's own shot (composite scales by it): told before anything is
     # written, so a kind that can't be told stops here with nothing saved
@@ -614,6 +613,10 @@ def _run() -> int:
                or (design_refusal(artwork, rendered) if rendered else None) or source_refusal(source))
     if refusal:
         raise LogoError(refusal)
+    # no --preset: the finish of the technique the shot (the one logged under) was decorated with, else the design's
+    # suggested one
+    own = next((d["type"] for d in rendered if d.get("artwork") == artwork), None)
+    preset = args.preset or preset_for(own or design.get("suggested", {}).get("technique", ""))
     cat = load_json(Path("catalogue") / f"{spec['shot']['garment']['catalogue']}.json")
     limit = cat["decoration_placements"].get(placement, {}).get("max_cm")
     if not is_missing(limit) and size_cm > limit:

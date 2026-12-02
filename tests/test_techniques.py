@@ -30,7 +30,8 @@ from test_review_api import LOGO_REFUSED, client, env, logo_result, post, steps 
 ROOT = Path(__file__).resolve().parents[1]
 NOTE = "Sublimation is dyed into the fabric, so it can't be placed from the file."
 PLACEHOLDER = NOTE + " It must be rendered and verified (generate_and_verify)."
-PERSON = NOTE + " Please look."
+# final fix wave P5: the needs-person reason says the logo failed its check, then why it can't be placed
+PERSON = "The logo did not pass its check. " + NOTE + " Please look."
 OLD_PRESETS = {"screen print": "print", "flat embroidery": "flat_embroidery", "3D puff embroidery": "3d_puff"}
 PUFF_PRINT = {"fold": 0.7, "texture": 0.4, "bevel": 18.0, "shadow": 0.35, "shadow_px": 4, "thread": 0.0}
 TEES = ("tee-boxy", "tee-graphic", "tee-long-sleeve")
@@ -255,6 +256,20 @@ def test_sublimation_never_composited(env, vision, monkeypatch):
         logo.composite(ROOT / shot.file, ART, "centre chest", 22, "print")
     assert str(e.value) == NOTE
     assert FakeVision.made == 0 and not [r for r in env.rows if r.get("event") == "vision"]
+
+
+def test_sublimation_refusal_comes_before_the_vector_advice(env, vision, monkeypatch):
+    """Final fix wave P1: a raster logo printed by sublimation gets the sublimation refusal, not advice to ask for a
+    vector file (a vector file could not be placed either); a raster logo of a technique that can be placed still
+    gets the vector advice."""
+    monkeypatch.setattr(worker_mod, "is_raster", lambda artwork: True)
+    monkeypatch.setattr(worker_mod, "anchor_source", lambda spec: pytest.fail("anchor looked up"))
+    sublimated, puff = env.final(SUBLIMATED), env.final(PUFF)
+    with closing(db.connect()) as conn:
+        job = db.get_job(conn, sublimated.id)
+        assert Worker(db.connect)._placement(conn, job, job["spec"]) == (PERSON, None)
+        job = db.get_job(conn, puff.id)
+        assert Worker(db.connect)._placement(conn, job, job["spec"]) == (worker_mod.NEEDS_VECTOR, None)
 
 
 def test_ask_for_a_change_never_composites_sublimation(env, client, vision, monkeypatch):

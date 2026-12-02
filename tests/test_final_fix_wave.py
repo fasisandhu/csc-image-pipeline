@@ -181,3 +181,25 @@ def test_jersey_fabric_code_routes_like_the_tee_one(monkeypatch):
         monkeypatch.setattr(ledger, "entries", lambda: finals)
         assert qa.next_action(entry, ["fabric_look"]) == qa.next_action(entry, ["drape_too_thin"]) == (want, None)
     assert library.code_words("fabric_look") == "the fabric look"
+
+
+# --- R6: the work jacket's and bomber's centre chest wait for their front closure, as the varsity's does ---------
+UNCONFIRMED_CLOSURE = "TODO: the front closure is not confirmed and may split the chest; confirm with the factory"
+
+
+def test_jackets_with_an_unconfirmed_closure_offer_no_centre_chest():
+    from studio.questions import resolve
+
+    for cid in ("jacket-work", "jacket-bomber"):
+        cat = load_catalogue(cid)
+        assert cat["construction"]["closure"].startswith("TODO"), cid
+        places = cat["decoration_placements"]
+        assert places["centre chest"]["max_cm"] == UNCONFIRMED_CLOSURE, cid
+        assert (places["left chest"]["max_cm"], places["full back"]["max_cm"]) == (9, 30), cid  # these stay
+        assert "centre chest" not in " ".join(cat["_confirm"]), cid  # its max is no longer a copied value
+        section = next(s for s in resolve({"catalogue": cid}) if s.id == "placement")
+        centre = next(o for o in section.options if o.id == "centre chest")
+        assert centre.disabled and centre.reason == "max size not set yet", cid
+        assert not next(o for o in section.options if o.id == "left chest").disabled, cid
+    assert all(a["placement"] != "centre chest" for a in combos(("jacket-work", "jacket-bomber"))
+               if a.get("decoration") == "design")

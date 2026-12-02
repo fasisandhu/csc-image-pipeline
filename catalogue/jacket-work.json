@@ -6,7 +6,7 @@
     "patch_pockets"
   ],
   "_confirm": [
-    "decoration max sizes (left chest, centre chest, full back): copied from CLAUDE.md's general placements",
+    "decoration max sizes (left chest, full back): copied from CLAUDE.md's general placements",
     "neck label size: the hoodie value"
   ],
   "source": "https://cutsewclub.com/products/jackets",
@@ -61,7 +61,7 @@
       "max_cm": 9
     },
     "centre chest": {
-      "max_cm": 22
+      "max_cm": "TODO: the front closure is not confirmed and may split the chest; confirm with the factory"
     },
     "full back": {
       "max_cm": 30

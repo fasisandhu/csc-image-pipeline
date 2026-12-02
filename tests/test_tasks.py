@@ -157,7 +157,9 @@ def test_read_brief_and_draft_rule_wording():
     assert draft_rule("hood flat", b, kind=hoodie) == {"prompt_text": "The hood stands up.", "applies_to": "hoodie"}
     _, prompt, schema, _ = b.calls[0]
     assert "AI-generated hoodie image" in prompt and "The hood stands up in a full, rounded shape." in prompt
-    assert "one kind of garment: hoodie, or one style id: pullover-classic, pullover-oversized, zip." in prompt
+    kind_ids, style_ids = list(garments.kinds()), list(garments.catalogues())
+    kinds_text = kind_ids[0] if len(kind_ids) == 1 else ", ".join(kind_ids[:-1]) + " or " + kind_ids[-1]
+    assert f"one kind of garment: {kinds_text}, or one style id: {', '.join(style_ids)}." in prompt
     assert "hoodie" in schema["properties"]["applies_to"]["enum"]
     assert schema["properties"]["applies_to"]["enum"] == rule_scopes() == [
         "all", "packshot", "on_model", *garments.kinds(), *garments.catalogues()]
@@ -166,7 +168,7 @@ def test_read_brief_and_draft_rule_wording():
     draft_rule("too dark", b)  # no kind: neutral words and a garment-neutral example
     prompt = b.calls[0][1]
     assert "AI-generated garment image" in prompt and "The fabric lies in smooth, even folds." in prompt
-    assert "hood" not in prompt.replace("one kind of garment: hoodie", "")
+    assert "hood" not in prompt.replace(f"one kind of garment: {kinds_text}", "")
 
 
 def test_kind_scope_names():

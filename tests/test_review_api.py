@@ -384,6 +384,19 @@ def test_reject_creates_pending_rule_with_draft(env, client):
     assert (rule["status"], rule["prompt_text"], rule["applies_to"]) == ("pending", "", "all")
 
 
+def test_reject_drafts_in_the_kind_words(env, client):
+    """Plan 5 Task 4: the reject route passes the job's garment kind, so a hoodie's draft prompt names the hoodie and
+    gives the kind's example rule."""
+    from pipeline import garments
+
+    j = env.final()
+    assert post(client, j.id, "reject", {"note": "the hood looks flat"}).status_code == 200
+    (call,) = env.brain.calls
+    hoodie = garments.kinds()["hoodie"]
+    assert "AI-generated hoodie image" in call["prompt"]
+    assert f'(for example "{hoodie["brain"]["rule_example"]}")' in call["prompt"]
+
+
 def test_reject_records_both_or_neither_and_a_lost_draft_is_no_error(env, client, monkeypatch):
     j = env.final()
 

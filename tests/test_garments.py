@@ -389,12 +389,13 @@ class _ReviewBrain:
     """Fails one checklist line with one code; passes the rest."""
 
     def __init__(self, line_start: str, code: str):
-        self.line_start, self.code, self.calls = line_start, code, []
+        self.line_start, self.code, self.calls, self.prompts = line_start, code, [], []
 
     def ask_json(self, task, prompt, schema, images=(), user="owner"):
         from types import SimpleNamespace
 
         self.calls.append(schema)
+        self.prompts.append(prompt)
         texts = schema["properties"]["lines"]["items"]["properties"]["text"]["enum"]
         bad = lambda t: t.startswith(self.line_start)  # noqa: E731
         return SimpleNamespace(data={"lines": [{"text": t, "ok": not bad(t), "code": self.code if bad(t) else None,
@@ -436,12 +437,14 @@ def test_unmet_code_from_the_check_is_never_repaired(monkeypatch, tmp_path):
     assert r["codes"] == ["shoulder_seam"] and (r["next"], r["next_code"]) == ("repair", "shoulder_seam")
 
 
-def test_worker_never_queues_an_unmet_code(monkeypatch, tmp_path):
-    from studio import worker
-
-    r, _ = _checks_env(monkeypatch, tmp_path, ZIP, _ReviewBrain("Shoulder seam", "shoulder_seam"))
-    state, reason, then = worker.Worker._decide(None, None, {"input": "out/finals/x.jpg"}, {"spec": {}}, r)
-    assert (state, then) == ("needs_person", None)
+def test_run_checks_asks_in_the_kind_words(monkeypatch, tmp_path):
+    """The live path passes the shot's kind: a hoodie's review prompt names the hoodie and offers the kind's codes."""
+    brain = _ReviewBrain("zz no line", "hands")
+    _checks_env(monkeypatch, tmp_path, OVERSIZED, brain)
+    (prompt,) = brain.prompts
+    assert prompt.startswith("Look at this hoodie image and judge each checklist line")
+    assert "not against what hoodies usually look like" in prompt
+    assert prompt.endswith("Reason codes: " + ", ".join(kinds()["hoodie"]["repair_codes"]))
 
 
 def test_kind_scope_reaches_only_its_kind(monkeypatch, tmp_path):

@@ -873,3 +873,35 @@ def test_unmeasured_logo_size_is_placed_too(env):
     jid = make_final(LOGO_SID)
     drain(Worker(db.connect, runner=env.runner))
     assert [k for k, _ in kinds(jid)] == ["check", "composite", "check"] and env.repairs == []
+
+
+def test_unmet_code_is_never_queued(env, monkeypatch):
+    """Plan 5 Task 4: the brain blames a fault on shoulder_seam on a full-zip, whose shoulder is TODO. The code is
+    dropped from the line, so the check is incomplete: a person looks, and no repair is queued or spent."""
+    from pipeline.specs import build_spec
+
+    spec = build_spec({"catalogue": "zip", "colour": "washed-black", "gsm": 450, "recipe": "packshot-front",
+                       "decoration": "none"})
+    real_spec_path = qa.spec_path
+
+    def spec_path(shot_id):  # the worker writes a final's spec to its (temporary) SPEC_DIR
+        p = worker_mod.SPEC_DIR / f"{shot_id}.json"
+        return p if p.exists() else real_spec_path(shot_id)
+    monkeypatch.setattr(qa, "spec_path", spec_path)
+    with closing(db.connect()) as conn:
+        jid = db.create_job(conn, "owner", "final", {}, spec, {"base_usd": 0.1})
+    env.script = [{"visual": "shoulder_seam"}]
+    drain(Worker(db.connect, runner=env.runner))
+    assert kinds(jid) == [("check", "done")]
+    assert env.repairs == [] and env.composites == [] and env.runs == ["final"]
+    (check,) = steps(jid)
+    result = check["result"] if isinstance(check["result"], dict) else json.loads(check["result"])
+    assert result["codes"] == [] and result["complete"] is False and result["next"] == "flag"
+    assert job(jid)["review"] == "needs_person"
+
+    # the same fault on the oversized pullover keeps its code and is repaired
+    env.script = [{"visual": "shoulder_seam"}]
+    jid = make_final(SID)
+    drain(Worker(db.connect, runner=env.runner))
+    assert [k for k, _ in kinds(jid)][:2] == ["check", "repair"]
+    assert env.repairs[0]["extra"]["reason_code"] == "shoulder_seam"

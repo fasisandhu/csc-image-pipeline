@@ -5,8 +5,11 @@ A style's weight is a GSM (gsm_options with weight_look) or a named fabric optio
 weight_options, weight_value and weight_token are the one reading of it. A shot id and an anchor file name carry its
 token: the GSM number, or the fabric option id.
 
-Readers use CATALOGUE_DIR and KINDS_PATH at call time, so a test can point them at a temporary folder. Nothing is
-cached: an edited file counts on the next call.
+A decoration technique's wording, composite preset and placed note come from brand/techniques.json (technique,
+placed_note).
+
+Readers use CATALOGUE_DIR, KINDS_PATH and TECHNIQUES_PATH at call time, so a test can point them at a temporary
+folder. Nothing is cached: an edited file counts on the next call.
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CATALOGUE_DIR = ROOT / "catalogue"
 KINDS_PATH = ROOT / "brand" / "garment_kinds.json"
+TECHNIQUES_PATH = ROOT / "brand" / "techniques.json"
 _CATALOGUE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # a file name in catalogue/, never a path
 
 
@@ -37,6 +41,26 @@ def article(phrase: str) -> str:
 def kinds() -> dict[str, dict]:
     """The `kinds` object of brand/garment_kinds.json, in file order."""
     return json.loads(KINDS_PATH.read_text(encoding="utf-8"))["kinds"]
+
+
+def _techniques() -> dict[str, dict]:
+    return json.loads(TECHNIQUES_PATH.read_text(encoding="utf-8"))["techniques"]
+
+
+def technique(name: str) -> dict:
+    """A decoration technique's brand/techniques.json entry ({"preset", "prompt", "placed_note"}). An unknown name
+    raises CompileError."""
+    known = _techniques()
+    if not isinstance(name, str) or name not in known:
+        raise CompileError(f"decoration type {name!r} not offered")
+    return known[name]
+
+
+def placed_note(name: str) -> str | None:
+    """Why a technique is never placed from the file (sublimation is dyed into the fabric), else None. An unknown name
+    gives None, so an old ledger record still reads."""
+    entry = _techniques().get(name) if isinstance(name, str) else None
+    return (entry or {}).get("placed_note") or None
 
 
 def load_catalogue(cat_id: str) -> dict:

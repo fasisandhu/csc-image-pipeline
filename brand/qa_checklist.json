@@ -1,5 +1,5 @@
 {
-  "_note": "Garment QA checklist from CLAUDE.md; a shot's checklist keeps this file's order. 'when' filters items per shot by tag: always; one tag, several joined with + (all must hold), a leading ! meaning the tag is absent (\"model+!pockets\"); a garment kind tag (hoodie) from brand/garment_kinds.json checklist_tags; a catalogue tag (pullover, zip, rib_collar, snap_front, side_panels, mesh ...) from the style's catalogue checklist_tags; a weight tag (gsm for a style sold by GSM, fabric for one sold by named fabric); model (on-model shots); pockets (the style has confirmed pockets, so a hands line may mention them); decoration (any design); logo (a design rendered and verified). Each kind's negatives live in brand/garment_kinds.json.",
+  "_note": "Garment QA checklist from CLAUDE.md; a shot's checklist keeps this file's order. 'when' filters items per shot by tag: always; one tag, several joined with + (all must hold), a leading ! meaning the tag is absent (\"model+!pockets\"); a garment kind tag (hoodie) from brand/garment_kinds.json checklist_tags; a catalogue tag (pullover, zip, rib_collar, snap_front, side_panels, mesh ...) from the style's catalogue checklist_tags; a weight tag (gsm for a style sold by GSM, fabric for one sold by named fabric); model (on-model shots); shoulder (the style's shoulder is confirmed, so its line can name it); pockets (the style has confirmed pockets, so a hands line may mention them); decoration (any design); logo (a design rendered and verified). Each kind's negatives live in brand/garment_kinds.json.",
   "items": [
     {
       "id": "drawcords",
@@ -18,8 +18,14 @@
     },
     {
       "id": "shoulder",
-      "when": "always",
+      "when": "shoulder",
       "text": "Shoulder seam matches the fit ({shoulder})"
+    },
+    {
+      "id": "shoulder_unconfirmed",
+      "when": "hoodie+!shoulder",
+      "text": "Shoulder seam matches the fit (unknown)",
+      "_note": "The full-zip hoodie's pinned line (tests/snapshots/hoodie.json), kept word for word until the owner rules on it; every other kind leaves an unconfirmed shoulder out."
     },
     {
       "id": "pocket",

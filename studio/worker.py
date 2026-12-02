@@ -16,7 +16,9 @@ The review chain (one final job):
     check: composite          -> composite onto the approved anchor's
                                  final (free; logged under the shot)     fixing, or needs_person with no source
                                  (raster client artwork: nothing;        or a raster logo (NEEDS_VECTOR), or
-                                 it is never placed from the file)       another logo.placement_refusal (live text)
+                                 it is never placed from the file)       another logo.placement_refusal (live text),
+                                                                         or a technique never placed from the file
+                                                                         (sublimation: its placed note)
     check: flag or incomplete -> (nothing)                               needs_person
     finish/repair/regenerate/
     composite done            -> check on its output                     fixing
@@ -73,6 +75,7 @@ COMPOSITE_FAULT = "The real logo was placed on the reference packshot, but the r
 DECIDED = "already decided by a person; not run"
 NEEDS_VECTOR = ("This client logo is raster artwork (a PNG or JPG, or a file with a picture inside), so it cannot "
                 "be placed from the file. Ask the client for a vector file (SVG or PDF).")
+PLEASE_LOOK = " Please look."  # after a technique's placed note (logo.technique_refusal): a person looks
 FINALS_DIR = ROOT / "out" / "finals"
 log = logging.getLogger("studio.worker")
 
@@ -353,6 +356,9 @@ class Worker:
         rendered = logo.rendered_decorations(spec)
         if any(is_raster(d["artwork"]) for d in rendered):  # never placed from the file
             return NEEDS_VECTOR, None
+        refusal = logo.technique_refusal(rendered)
+        if refusal:  # e.g. sublimation, dyed into the fabric: never placed from the file, so a person looks
+            return refusal + PLEASE_LOOK, None
         refusal = next(filter(None, (logo.placement_refusal(d["artwork"]) for d in rendered)), None)
         if refusal:  # e.g. live text (LIVE_TEXT_NEVER_PLACED): a person asks the client for another file
             return refusal, None
@@ -396,13 +402,19 @@ class Worker:
         as a render of its own (its own root), so it never uses the anchor's repair or correction allowance.
         Written next to its source, which must be in out/finals."""
         source, shot_id = ROOT / step["input"], job["spec"]["shot"]["shot_id"]
+        refusal = logo.technique_refusal(job["spec"]["shot"].get("decoration") or [])
+        if refusal:  # a step queued before its technique was known never to be placed: nothing is read
+            raise NeedsPerson(refusal + PLEASE_LOOK)
         if not _in_finals(source):
             raise NeedsPerson(NO_SOURCE)
         spec = logo.as_shot_spec(shot_id)
         deco = next(d for d in spec["shot"]["decoration"] if d.get("render_mode") == "generate_and_verify")
         entry, _ = finish._spec_for(source)
         entry = {**entry, "shot_id": shot_id}
-        preset = logo.TECHNIQUE_PRESET.get(deco["type"], "print")
+        try:
+            preset = logo.preset_for(deco["type"])  # brand/techniques.json; refuses a technique never placed
+        except logo.LogoError as e:
+            raise NeedsPerson(f"{e}{PLEASE_LOOK}") from None
         rgb, info = logo.composite(source, deco["artwork"], deco["placement"], deco["size_cm"], preset)
         # one file per step: two shots composited onto one source never overwrite each other
         path = finish._derived(source, f"logo-{Path(deco['artwork']).stem}-s{step['id']}", rgb, entry,

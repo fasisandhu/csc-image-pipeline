@@ -214,7 +214,11 @@ def test_technique_without_style_is_the_union(fabric_style):
     zz["decoration_types"] = ["zz print"]
     zz_path.write_text(json.dumps(zz), encoding="utf-8")
     techniques = next(s for s in resolve({}) if s.id == "technique").options
-    assert [o.id for o in techniques] == ["flat embroidery", "3D puff embroidery", "screen print", "zz print"]
+    # every real style's techniques, first-seen in style order (plan 5 Task 7 added puff print and sublimation), then
+    # the zz style's own
+    real = [t for cid, cat in garments.catalogues().items() if cid != "zz-canvas" for t in cat["decoration_types"]]
+    assert [o.id for o in techniques] == list(dict.fromkeys(real)) + ["zz print"]
+    assert [o.id for o in techniques][:3] == ["flat embroidery", "3D puff embroidery", "screen print"]
     chosen = next(s for s in resolve({"catalogue": "zz-canvas"}) if s.id == "technique").options
     assert [o.id for o in chosen] == ["zz print"]
 

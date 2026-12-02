@@ -1,0 +1,14 @@
+{
+  "_note": "Decoration techniques a catalogue's decoration_types may name. prompt: the words the decoration sentence uses for it, at most as many as \"3D puff embroidery\" (3), so the longest prompt stays inside the rule-free 190 words. preset: the pipeline.logo composite finish that places the real artwork; null means it is never placed from the file. placed_note: why not, in plain words: the compiler refuses it as a placeholder, and the studio sends its faults to a person.",
+  "techniques": {
+    "screen print": {"preset": "print", "prompt": "screen print", "placed_note": null},
+    "flat embroidery": {"preset": "flat_embroidery", "prompt": "flat embroidery", "placed_note": null},
+    "3D puff embroidery": {"preset": "3d_puff", "prompt": "3D puff embroidery", "placed_note": null},
+    "puff print": {"preset": "puff_print", "prompt": "raised puff print", "placed_note": null},
+    "sublimation": {
+      "preset": null,
+      "prompt": "dye-sublimated print",
+      "placed_note": "Sublimation is dyed into the fabric, so it can't be placed from the file."
+    }
+  }
+}

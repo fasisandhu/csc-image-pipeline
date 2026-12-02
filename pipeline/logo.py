@@ -8,7 +8,8 @@
 Verification never trusts the generator: text must match exactly, the outline must overlap the
 artwork, and ink colours must be close. Anything else is repaired once, then composited from the
 real file, when that file is vector: raster artwork (a client's PNG or JPG, or an SVG or PDF with a
-picture inside) is never composited, and the shot goes to a person.
+picture inside) is never composited, and the shot goes to a person. Nor is a technique with no composite preset
+(brand/techniques.json: sublimation is dyed into the fabric).
 """
 from __future__ import annotations
 
@@ -291,10 +292,20 @@ def source_refusal(source: dict | None) -> str | None:
     return None
 
 
+def technique_refusal(decorations: list[dict]) -> str | None:
+    """The first of these decorations' placed_note (brand/techniques.json): a technique that is never placed from the
+    file, such as sublimation, which is dyed into the fabric. None when every technique can be placed."""
+    return next(filter(None, (garments.placed_note(d.get("type")) for d in decorations or [])), None)
+
+
 def _composite_refusal(composite_entry: dict, rendered: list[dict]) -> str | None:
-    """Why a composite can't clear, else None: the artwork it placed, or the shot's rendered design, is raster or an
-    unconfirmed client logo; it placed another design than each rendered one (DIFFERENT_DESIGN); or the render it was
-    placed on was not plain (source_refusal)."""
+    """Why a composite can't clear, else None: a rendered decoration's technique is never placed from the file
+    (technique_refusal); the artwork it placed, or the shot's rendered design, is raster or an unconfirmed client
+    logo; it placed another design than each rendered one (DIFFERENT_DESIGN); or the render it was placed on was not
+    plain (source_refusal)."""
+    refusal = technique_refusal(rendered)
+    if refusal:
+        return refusal
     placed = (composite_entry.get("composite") or {}).get("artwork")
     for artwork in ([placed] if placed else []) + [d.get("artwork") or "" for d in rendered]:
         reason = placement_refusal(artwork)
@@ -319,14 +330,19 @@ def _newest_check(image: str | Path) -> dict | None:
 
 def gate(image: str | Path, spec: dict) -> str | None:
     """None when the image's logo may be approved or exported, else the reason (NOT_LOGGED, NOT_CHECKED, NOT_PASSED,
-    RASTER_NEVER_PLACED, NOT_CONFIRMED). CLAUDE.md: every logo either passes verification or is composited from the
-    real vector file. A shot with no design the model renders has nothing to clear; a composite clears when it placed
+    RASTER_NEVER_PLACED, NOT_CONFIRMED, a technique's placed note). CLAUDE.md: every logo either passes verification
+    or is composited from the real vector file. A composite of a shot whose technique is never placed from the file
+    (sublimation) never clears, whatever its render mode; otherwise a shot with no design the model renders has
+    nothing to clear; a composite clears when it placed
     the shot's own vector design on a plain render (_composite_refusal), and one of raster artwork, of an unconfirmed
     client logo, of another design or onto a render with an AI logo never does; anything else needs its newest check
     to have found every rendered
     design with no reason code and with its size and ink measured (a check from before verify failed an unmeasured
     part can show no code). Wrap several calls in ledger.snapshot()."""
     rendered = rendered_decorations(spec)
+    never_placed = technique_refusal((spec.get("shot") or {}).get("decoration") or [])
+    if never_placed and composite_of(ledger.find(image)) is not None:
+        return never_placed
     if not rendered:
         return None
     entry = ledger.find(image)
@@ -369,8 +385,21 @@ PRESETS = {
     "print":           {"fold": 0.85, "texture": 0.6, "bevel": 0.0, "shadow": 0.0, "shadow_px": 0, "thread": 0.0},
     "flat_embroidery": {"fold": 0.6, "texture": 0.2, "bevel": 8.0, "shadow": 0.25, "shadow_px": 2, "thread": 7.0},
     "3d_puff":         {"fold": 0.45, "texture": 0.1, "bevel": 22.0, "shadow": 0.45, "shadow_px": 5, "thread": 5.0},
+    # raised like 3d_puff, with no stitch texture (plan 5; not yet checked by eye)
+    "puff_print":      {"fold": 0.7, "texture": 0.4, "bevel": 18.0, "shadow": 0.35, "shadow_px": 4, "thread": 0.0},
 }
-TECHNIQUE_PRESET = {"screen print": "print", "flat embroidery": "flat_embroidery", "3D puff embroidery": "3d_puff"}
+
+
+def preset_for(technique: str) -> str:
+    """The composite preset of a decoration technique (brand/techniques.json), "print" for a name the file doesn't
+    know. A technique that is never placed from the file (no preset) raises LogoError with its placed note."""
+    try:
+        entry = garments.technique(technique)
+    except garments.CompileError:
+        return "print"
+    if not entry.get("preset"):
+        raise LogoError(entry.get("placed_note") or f"{technique} is never placed from the file.")
+    return entry["preset"]
 
 
 def geometry_prompt(kind: dict, placement: str) -> str:
@@ -438,8 +467,9 @@ def composite(image: Path, artwork: str, placement: str, size_cm: float, preset:
               geometry: dict | None = None) -> tuple[np.ndarray, dict]:
     """Place the real artwork on the garment: scale from size_cm, follow folds with a displacement
     map from the fabric, carry the fabric's light and texture, then apply the decoration finish.
-    Raster artwork, an unconfirmed client logo, an image without a logged shot and a logged shot whose spec is
-    missing or unreadable (no garment kind to scale by) are refused (LogoError) before anything is read or spent."""
+    Raster artwork, an unconfirmed client logo, an image without a logged shot, a logged shot whose spec is
+    missing or unreadable (no garment kind to scale by) and a shot whose technique is never placed from the file
+    (sublimation: technique_refusal) are refused (LogoError) before any pixel is read or anything spent."""
     from .qa import load_rgb
 
     refusal = placement_refusal(artwork)
@@ -454,6 +484,9 @@ def composite(image: Path, artwork: str, placement: str, size_cm: float, preset:
     if spec is None:
         raise LogoError(f"{Path(image).name}: the spec of its shot {shot_id} is missing or unreadable, so its garment "
                         "kind can't be told")
+    refusal = technique_refusal(spec["shot"].get("decoration") or [])
+    if refusal:
+        raise LogoError(refusal)
     try:
         chest_cm, chest_assumed = _scale(spec)
     except garments.CompileError as e:
@@ -563,7 +596,7 @@ def _run() -> int:
     artwork = design.get("file", args.design)
     placement = args.placement or design.get("suggested", {}).get("placement")
     size_cm = args.size_cm or design.get("suggested", {}).get("size_cm")
-    preset = args.preset or TECHNIQUE_PRESET.get(design.get("suggested", {}).get("technique", ""), "print")
+    preset = args.preset or preset_for(design.get("suggested", {}).get("technique", ""))
     source, spec = _spec_for(image)
     # the words the scale warning uses, from the image's own shot (composite scales by it): told before anything is
     # written, so a kind that can't be told stops here with nothing saved
@@ -572,11 +605,12 @@ def _run() -> int:
     if args.as_shot:
         entry = {**entry, "shot_id": args.as_shot, "root": entry.get("root") or entry.get("file")}
         spec = as_shot_spec(args.as_shot)
-    # the gate's composite rule, checked before any work: the artwork is the shot's own design (the shot the composite
-    # is logged under: --as-shot, else the image's own) and the image is a plain render
+    # the gate's composite rule, checked before any work: no decoration of the shot is a technique that is never
+    # placed from the file (sublimation, whatever its render mode or --preset), the artwork is the shot's own design
+    # (the shot the composite is logged under: --as-shot, else the image's own) and the image is a plain render
     rendered = rendered_decorations(spec)
-    refusal = (placement_refusal(artwork) or (design_refusal(artwork, rendered) if rendered else None)
-               or source_refusal(source))
+    refusal = (technique_refusal(spec["shot"].get("decoration") or []) or placement_refusal(artwork)
+               or (design_refusal(artwork, rendered) if rendered else None) or source_refusal(source))
     if refusal:
         raise LogoError(refusal)
     cat = load_json(Path("catalogue") / f"{spec['shot']['garment']['catalogue']}.json")

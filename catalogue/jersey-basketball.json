@@ -7,7 +7,7 @@
   "_confirm": [
     "decoration max sizes (left chest, centre chest, full back): copied from CLAUDE.md's general placements",
     "neck label size: the hoodie value",
-    "decoration types: copied from the tees; sublimation is added with the techniques",
+    "decoration types: copied from the tees, sublimation included (owner's amendment, 2026-12-02)",
     "sleeves: the owner thought the basketball jersey is sleeveless, but the sportswear page does not say it; no sleeve placement is offered until confirmed"
   ],
   "source": "https://cutsewclub.com/products/sportswear",
@@ -38,7 +38,9 @@
   },
   "decoration_types": [
     "flat embroidery",
-    "screen print"
+    "screen print",
+    "puff print",
+    "sublimation"
   ],
   "labels": {
     "neck": {

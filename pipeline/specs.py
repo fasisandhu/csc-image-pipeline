@@ -12,8 +12,8 @@ import re
 
 from .compile import ROOT, CompileError, compile_spec, is_missing, load_json, ref_roles, resolve_colour
 from .designs import all_designs, design_for
-from .garments import (catalogues, fill_words, kind_of, load_catalogue, weight_key, weight_options, weight_token,
-                       weight_value)
+from .garments import (catalogues, fill_words, kind_of, load_catalogue, technique, weight_key, weight_options,
+                       weight_token, weight_value)
 
 NO_TEXT, NO_OTHER_TEXT = "text or logos", "any other text or logos"
 ANY_SHOULDER = "the shoulder seams"  # a recipe's style-neutral item, made exact by the catalogue's shoulder
@@ -212,8 +212,9 @@ def longest_answers() -> list[dict]:
     """Answers for the longest prompt of every recipe x catalogue x decoration (none, or each placement with a set
     maximum size) the dashboard offers. Every other choice is the one with the most words: cast description, palette
     colour name, weight option look (GSM or named fabric), scene, design text (sample or confirmed client logo) and
-    technique. A prompt's sections add up independently, so these are the longest prompts there are
-    (tests/test_specs.py checks this against every combination)."""
+    technique (by the words its brand/techniques.json prompt puts in the sentence). A prompt's sections add up
+    independently, so these are the longest prompts there are (tests/test_specs.py checks this against every
+    combination)."""
     data = load_recipes()
     cast_kit, palette = load_json("brand/cast.json")["cast"], load_json("brand/palette.json")["colours"]
     designs = all_designs()  # sample designs and confirmed client logos: a client's text counts too
@@ -225,7 +226,7 @@ def longest_answers() -> list[dict]:
     out = []
     for cat in catalogues().values():
         weight = max(weight_options(cat), key=lambda o: _words(o["look"]))
-        technique = max(cat["decoration_types"], key=_words)
+        longest = max(cat["decoration_types"], key=lambda t: _words(technique(t)["prompt"]))  # its prompt wording
         for rid, recipe in data["recipes"].items():
             base = {"catalogue": cat["id"], "colour": colour, weight_key(cat): weight["value"], "recipe": rid}
             if recipe["model"]:
@@ -234,7 +235,7 @@ def longest_answers() -> list[dict]:
             for p in recipe["placements"]:
                 mx = cat["decoration_placements"].get(p, {}).get("max_cm")
                 if isinstance(mx, (int, float)) and not isinstance(mx, bool):
-                    decos.append({"decoration": "design", "design": design, "technique": technique,
+                    decos.append({"decoration": "design", "design": design, "technique": longest,
                                   "placement": p, "size_cm": mx})
             out += [{**base, **d} for d in decos]
     return out

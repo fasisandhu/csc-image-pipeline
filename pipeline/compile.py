@@ -21,7 +21,7 @@ from pathlib import Path
 
 from .designs import NOT_CONFIRMED, design_for, is_client, is_raster, ref_png
 from .garments import (CompileError, article, checklist_tags, construction_parts, has_pockets, is_missing, kind_of,
-                       load_catalogue, weight_key, weight_option, when_active)
+                       load_catalogue, placed_note, technique, weight_key, weight_option, when_active)
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS_DIR = ROOT / "specs"                      # hand-written specs (tracked): never a client's
@@ -31,6 +31,10 @@ CLIENT_SPEC_REFUSED = "A spec with a client logo belongs in out/specs/ (git-igno
 # Raster artwork is never composited (CLAUDE.md: only from the real vector file), so it can't be left for later.
 RASTER_PLACEHOLDER = ("A raster client logo can't be placed later; it must be rendered and verified "
                       "(generate_and_verify).")
+# A technique with a placed_note (brand/techniques.json: sublimation is dyed into the fabric) is never placed later
+# either: the compiler refuses it as a placeholder with its note and this.
+RENDER_AND_VERIFY = "It must be rendered and verified (generate_and_verify)."
+
 WORD_RANGE = (120, 220)
 # Rejection notes become rules here (finish.record_verdict); a person switches each on. Only status "active" rules
 # whose applies_to matches the shot ("all", "packshot" or "on_model", its garment kind's id, or the catalogue id) reach
@@ -192,11 +196,15 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
             raise CompileError(NOT_CONFIRMED)
         if d.get("render_mode") != "generate_and_verify" and is_raster(d.get("artwork") or ""):
             raise CompileError(RASTER_PLACEHOLDER)
+        note = placed_note(d.get("type"))
+        if note and d.get("render_mode") != "generate_and_verify":  # e.g. sublimation: dyed in, never placed later
+            raise CompileError(f"{note} {RENDER_AND_VERIFY}")
         place = cat["decoration_placements"].get(d["placement"])
         if place is None:
             raise CompileError(f"placement {d['placement']!r} not offered for {cat['id']}")
         if d["type"] not in cat["decoration_types"]:
             raise CompileError(f"decoration type {d['type']!r} not offered")
+        wording = technique(d["type"])["prompt"]  # brand/techniques.json: "puff print" reads "raised puff print"
         if is_missing(place["max_cm"]):
             warn.append(f"{d['placement']}: max size not set in catalogue, size unchecked")
         elif d["size_cm"] > place["max_cm"]:
@@ -208,11 +216,11 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
             n = next((i + 1 for i, r in enumerate(refs) if r["path"] == ref), None)
             source = f"the logo shown in Image {n}" if n else "the logo artwork"
             text = (design_for(d["artwork"]) or {}).get("text")
-            deco_text.append(_sentence(f"At the {d['placement']}, about {d['size_cm']} cm wide, is {d['type']} of {source}, reproduced exactly"
+            deco_text.append(_sentence(f"At the {d['placement']}, about {d['size_cm']} cm wide, is {wording} of {source}, reproduced exactly"
                                        + (f", reading \"{text}\" spelled exactly" if text else "")))
         else:
             deco_text.append(_sentence(
-                f"The {d['placement']} is a clean, flat, plain area about {d['size_cm']} cm wide, ready for {d['type']} added later"
+                f"The {d['placement']} is a clean, flat, plain area about {d['size_cm']} cm wide, ready for {wording} added later"
             ))
     if not shot.get("decoration"):
         deco_text.append("The garment is plain and unbranded.")
@@ -282,6 +290,8 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
     active = {"always"} | checklist_tags(cat, kind)
     if has_pockets(cat, kind):
         active.add("pockets")
+    if shoulder:  # a confirmed shoulder: its line names it; an unknown one is never written into the checklist
+        active.add("shoulder")
     if m.get("present"):
         active.add("model")
     if shot.get("decoration"):
@@ -290,7 +300,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
         active.add("logo")
     weight_fill = ({"gsm": g["gsm"], "weight_look": weight_look} if by_gsm
                    else {"fabric_name": option["label"], "fabric_look": option["look"]})
-    fill = {"shoulder": shoulder or "unknown", **weight_fill,
+    fill = {"shoulder": shoulder, **weight_fill,
             "colour_name": colour["name"], "colour_hex": hex_, "cast": m.get("cast", "")}
     qa = [i["text"].format(**fill) for i in checklist["items"] if when_active(i["when"], active)]
     qa += [f"Shows: {x}" for x in shot.get("must_show", [])]

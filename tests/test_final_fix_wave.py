@@ -121,3 +121,41 @@ def test_qa_and_repair_skill_names_the_kind_codes():
     skill = (Path(__file__).resolve().parents[1] / "plugins/csc-studio/skills/qa-and-repair/SKILL.md").read_text()
     assert "Codes are the keys of `codes` in `brand/repairs.json`" not in skill
     assert "the codes `pipeline.qa` accepts for the shot's garment kind" in skill
+
+
+# --- R4: one bad catalogue file never breaks the builder for every style ------------------------------------------
+def test_a_bad_catalogue_file_is_skipped_and_named(client, monkeypatch, tmp_path, caplog):
+    import json
+    import logging
+    import shutil
+
+    from pipeline import garments
+    from studio import questions
+
+    real = garments.CATALOGUE_DIR
+    for path in real.glob("*.json"):
+        shutil.copy(path, tmp_path / path.name)
+    work = json.loads((real / "jacket-work.json").read_text(encoding="utf-8"))
+    bad = {
+        "zz-no-kind": {k: v for k, v in work.items() if k != "kind"},
+        "zz-odd-kind": {**work, "kind": "cape"},
+        "zz-no-weight": {k: v for k, v in work.items() if k != "fabric_options"},
+    }
+    for cid, cat in bad.items():
+        (tmp_path / f"{cid}.json").write_text(json.dumps({**cat, "id": cid}), encoding="utf-8")
+    monkeypatch.setattr(garments, "CATALOGUE_DIR", tmp_path)
+    monkeypatch.setattr(questions, "_WARNED", set())
+
+    with caplog.at_level(logging.WARNING):
+        for answers in ({}, {"catalogue": "pullover-oversized"}, {"catalogue": "jacket-work"}):
+            r = client.post("/api/questions", json={"answers": answers})
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert set(body["styles"]) == {p.stem for p in real.glob("*.json")}, answers
+            options = next(s for s in body["sections"] if s["id"] == "catalogue")["options"]
+            assert not {o["id"] for o in options} & set(bad), answers
+    warned = [rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING]
+    for cid in bad:  # each named once, by its file, on the server's console
+        assert sum(f"catalogue/{cid}.json" in m for m in warned) == 1, (cid, warned)
+    r = client.post("/api/questions", json={"answers": {"catalogue": "zz-no-kind"}})
+    assert r.status_code == 200 and r.json()["styles"].get("zz-no-kind") is None  # a bad style's answer is dropped

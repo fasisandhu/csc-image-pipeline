@@ -7,6 +7,7 @@ pipeline.designs) join the design options, for client mockups only.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,8 @@ from pipeline.designs import client_designs
 from pipeline.specs import load_recipes
 
 QDIR = Path(__file__).parent / "questions"
+log = logging.getLogger(__name__)
+_WARNED: set[str] = set()  # catalogue warnings already logged, so a bad file is named once, not on every request
 HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}")
 NO_MAX = "max size not set yet"
 NEEDS_DESIGN = "a close-up needs a design"
@@ -52,8 +55,25 @@ class Section:
     tip: str = ""  # plain-language help behind the section's "?"
 
 
-def _catalogues() -> dict[str, dict]:
-    return garments.catalogues()
+def usable_catalogues() -> dict[str, dict]:
+    """Every catalogue entry the builder can offer (garments.catalogues order). A file whose garment kind or weight
+    can't be read (no `kind`, an unknown kind, neither or both weight options), or that lacks a field the builder
+    reads, is left out and named once in a warning on the server's console, so one half-edited file never stops the
+    page for every style. tests/test_new_styles.py's catalogue schema test fails on such a file."""
+    out = {}
+    for cid, cat in garments.catalogues().items():
+        try:
+            garments.style_info(cat)  # its kind, drawing and weight options
+            for key in ("style_name", "decoration_types", "decoration_placements"):
+                cat[key]
+        except (garments.CompileError, KeyError, TypeError, AttributeError) as e:
+            warning = f"catalogue/{cid}.json skipped by the builder: {e}"
+            if warning not in _WARNED:
+                _WARNED.add(warning)
+                log.warning(warning)
+            continue
+        out[cid] = cat
+    return out
 
 
 def _num(v) -> float | None:
@@ -213,7 +233,7 @@ def _size_max(answers: dict, cats: dict) -> float | None:
 
 def resolve(answers: dict, name: str = "images") -> list[Section]:
     spec = json.loads((QDIR / f"{name}.json").read_text(encoding="utf-8"))
-    cats, recipes = _catalogues(), load_recipes()
+    cats, recipes = usable_catalogues(), load_recipes()
     out = []
     for sec in spec["sections"]:
         s = Section(sec["id"], sec["title"], sec["hint"], sec["kind"], _options(sec, answers, cats, recipes),

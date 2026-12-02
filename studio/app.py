@@ -39,7 +39,7 @@ from .brain import BrainError, get_brain
 from .client_logos import LIMITS, PRODUCTION_NOTE, TEXT_NOTE, newest_first, public_logo, upload_tip
 from .identity import current_user
 from .notes import preview_warnings
-from .questions import custom_colour_problem, missing, resolve, valid_value
+from .questions import custom_colour_problem, missing, resolve, usable_catalogues, valid_value
 from .tasks import draft_rule, read_brief, rule_scopes, rule_words
 from .worker import routes_for
 
@@ -460,7 +460,7 @@ def questions(body: AnswersIn):
     said = _custom_problem("colour", colour) if _type_ok("colour", colour) and "colour" not in answers else None
     return {"sections": [asdict(s) for s in resolve(answers)], "missing": missing(answers),
             "problems": {"colour": said} if said else {},
-            "styles": {cid: garments.style_info(cat) for cid, cat in garments.catalogues().items()}}
+            "styles": {cid: garments.style_info(cat) for cid, cat in usable_catalogues().items()}}
 
 
 @app.post("/api/brief")

@@ -9,14 +9,14 @@ As soon as an image is made, Studio checks it:
 - **Colour:** measured against the colour you chose.
 - **Stray text:** any text that is not your design or the neck label.
 - **Logo:** its text, shape, colours and size, when the image has a design.
-- **Garment details:** an AI looks at the drawcords, cuffs and hem, shoulder seams, pocket, hood, drape and, on a model, the hands. It checks the face only once that model has an approved reference photo.
+- **Garment details:** an AI looks at the garment's own details (on a hoodie the drawcords, cuffs and hem, shoulder seams, pocket, hood and drape; on a tee the collar and cuffs; on a jacket the collar, trims and front closure; on a jersey the collar, trims and cuffs) and, on a model, the hands. It checks the face only once that model has an approved reference photo.
 
 The results show beside the image: ✓ passed, ✗ a problem, ↻ fixed automatically, ? please look. A box on the image marks where the logo check found the logo. Read the checks explains each one.
 
 ## 2. Fixes run by themselves, within limits
 
 - **Colour a little off:** corrected for free, up to {{limits.colour_corrections_per_render}} times per image.
-- **A detail wrong** (drawcords, cuffs, pocket, hood, hands, stray text): repaired one change at a time, up to {{limits.repairs_per_render}} repairs per image. After that, Studio makes a new image.
+- **A detail wrong** (such as the drawcords, collar, cuffs, pocket, hood, trims, hands or stray text): repaired one change at a time, up to {{limits.repairs_per_render}} repairs per image. After that, Studio makes a new image.
 - **Something a repair can't fix** (colour far off, fabric too thin for its weight, framing): a new image, up to {{limits.regenerations_per_shot}} new images per shot.
 - **Logo wrong:** one repair. If it still fails, the real artwork is placed on the approved reference packshot, but only for a front packshot with a chest logo; otherwise it waits for you.
 - **Logo only the wrong size** (or its size couldn't be measured): when it can be placed (a vector logo on a front packshot with a chest logo and an approved reference packshot), the real artwork is placed straight away, with no repair first.
@@ -38,7 +38,7 @@ Click an image in the list to open it. Use the small pictures under it to compar
 
 ## 4. Reference packshots
 
-A reference packshot is the approved plain front packshot of one style, colour and weight. Later shots of that style, colour and weight copy it as the exact garment, so colour, rib and hood match across the set.
+A reference packshot is the approved plain front packshot of one style, colour and weight. Later shots of that style, colour and weight copy it as the exact garment, so colour and construction match across the set.
 
 - Only a plain front packshot, with no design and made without a sketch, shows **Approve as reference packshot**.
 - If that colour already has one, Studio asks first and swaps it only when you press **Replace**.
@@ -48,7 +48,7 @@ A reference packshot is the approved plain front packshot of one style, colour a
 
 Your rejection note waits under **Rules from rejection notes**, with a one-sentence rule the AI drafted from it.
 
-- Edit the sentence if you like, and pick **Where it applies**: all images, packshots, on-model, or one style.
+- Edit the sentence if you like, and pick **Where it applies**: all images, packshots, on-model, one kind of garment, or one style. A rule can also apply to one kind of garment: hoodies, tees, jackets or jerseys.
 - Check every garment detail in it against our catalogue before switching it on: the AI's draft can add a detail your note never gave.
 - **Switch on** adds it to every prompt in that scope from then on. Studio refuses a rule that would make the prompt too long.
 - **Dismiss** drops it for good.

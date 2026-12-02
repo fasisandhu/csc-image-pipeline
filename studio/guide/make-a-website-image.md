@@ -2,9 +2,11 @@
 
 Everything happens on the **Create image** tab, in six steps. Nothing is published or sent anywhere.
 
+Studio makes {{garments.styles}}. A style with a note under it has details the factory hasn't confirmed yet; its images show only what's confirmed. Tees, jackets and jerseys pick a named fabric instead of a GSM weight.
+
 ## 1. Type your idea, or skip and pick
 
-Describe the image in your own words, for example "olive oversized hoodie, plain, product photo", and press **Fill from my words**. What Studio picked up shows as ticks under the box. You can also skip the box and pick everything yourself.
+Describe the image in your own words, for example "navy bomber, plain, product photo", and press **Fill from my words**. What Studio picked up shows as ticks under the box. You can also skip the box and pick everything yourself.
 
 ## 2. Answer what is left
 

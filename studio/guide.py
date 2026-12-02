@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from pipeline import artwork, clients, finish, ledger
+from pipeline import artwork, clients, finish, garments, ledger
 from pipeline.compile import load_json
 
 from .client_logos import PRODUCTION_NOTE
@@ -26,9 +26,21 @@ def _listed(items) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
+def _styles() -> str:
+    """The garments Studio makes, from the catalogue: "<Kind label> (<style name>, ...), ... and <Kind label> (...)".
+    A kind's own label and each style's name; kinds in the order of brand/garment_kinds.json."""
+    kinds, groups = garments.kinds(), {}
+    for cid, cat in garments.catalogues().items():
+        kid = cat.get("kind")
+        label = kinds[kid]["label"] if kid in kinds else "Other"
+        groups.setdefault(label, []).append(cat.get("style_name") or cid)
+    return _listed(f"{label} ({', '.join(names)})" for label, names in groups.items())
+
+
 def values() -> dict[str, str]:
     qa, lim = load_json("brand/qa_checklist.json"), load_json("brand/repairs.json")["limits"]
     return {
+        "garments.styles": _styles(),
         "colour.tolerance": _num(qa["colour"]["tolerance"]),
         "colour.drift_max": _num(qa["colour"]["drift_max"]),
         "logo.size_low_pct": _num(round(qa["logo"]["size_low"] * 100)),

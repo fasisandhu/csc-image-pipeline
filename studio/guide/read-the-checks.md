@@ -8,3 +8,4 @@ Here is what each check means. Studio runs these checks on every image it makes 
 - **Stray text:** Any text that isn't in your design is flagged.
 - **Not measured:** A check that could not be measured counts as not passed.
 - **Fixes:** Up to {{limits.repairs_per_render}} repairs and {{limits.regenerations_per_shot}} remakes, then a person decides.
+- **Sublimation:** It is dyed into the fabric, so it is never placed from the file: a fault goes to a person.

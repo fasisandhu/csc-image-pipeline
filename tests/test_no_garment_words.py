@@ -24,6 +24,16 @@ def test_no_garment_words_in_python():
     assert not hits, "garment words in Python:\n" + "\n".join(hits)
 
 
+def test_no_garment_words_in_page():
+    """The builder page's code and comments (its copy is the one place a placeholder example may name a garment, and
+    it does not: the brief example is garment-neutral too)."""
+    hits = [f"studio/static/{name}:{n}: {line.strip()}"
+            for name in ("app.js", "index.html")
+            for n, line in enumerate((ROOT / "studio" / "static" / name).read_text(encoding="utf-8").splitlines(), 1)
+            if WORDS.search(line)]
+    assert not hits, "garment words in the page:\n" + "\n".join(hits)
+
+
 def test_the_pattern_matches_words_not_ids():
     for text in ("Hoodie", "hoods", "the Drawcords", "kangaroo", "FLEECE", "aglet", "pullovers"):
         assert WORDS.search(text), text

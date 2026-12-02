@@ -38,7 +38,7 @@ Checks: text read by vision must match exactly; outline IoU at least `min_iou`; 
    $PY -m pipeline.logo composite <plain image> --design <id> --as-shot <logo shot_id>
    ```
    `--placement`, `--size-cm` and `--preset` (`print`, `flat_embroidery`, `3d_puff`, `puff_print`) default to the design's suggestion. A sublimation shot is never composited (it is dyed into the fabric): the CLI refuses it, and a person looks.
-3. View the composite: drawcords and hands should sit in front of the artwork, and the size should look right against the torso. A warning about assumed chest width means the scale is a guess; tell the user.
+3. View the composite: anything hanging in front of the fabric (drawcords, hands) should sit in front of the artwork, and the size should look right against the torso. A warning about assumed chest width means the scale is a guess; tell the user.
 
 ## Common mistakes
 

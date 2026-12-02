@@ -1,6 +1,6 @@
 # Use a client's logo
 
-A client mockup can show the client's own logo on the hoodie, so they can see their idea before they order. Studio keeps the file on this PC and checks every image's logo against it.
+A client mockup can show the client's own logo on the garment, so they can see their idea before they order. Studio keeps the file on this PC and checks every image's logo against it.
 
 ## 1. Only in a client mockup
 

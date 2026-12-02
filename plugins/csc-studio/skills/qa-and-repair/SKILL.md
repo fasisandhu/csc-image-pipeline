@@ -12,7 +12,7 @@ Run from the workspace root with the project venv's Python (`PY=.venv/Scripts/py
 ## Loop
 
 1. `$PY -m pipeline.qa <image>` prints the colour result (ΔE2000 vs the spec hex) and the shot's checklist. Nothing is recorded yet.
-2. **Look at the image yourself**, at full size plus close crops of drawcords, cuffs, pocket, hands, face and any logo. Tick each checklist line honestly.
+2. **Look at the image yourself**, at full size plus close crops of the garment's own parts (drawcords and pocket on a hoodie; collar and cuffs on a tee; collar, closure and trims on a jacket), the hands, the face and any logo. Tick each checklist line honestly.
 3. Record the verdict:
    - all lines pass: `$PY -m pipeline.qa <image> --visual pass`
    - any line fails: `$PY -m pipeline.qa <image> --fail <code> [<code> ...] --note "<what you saw>"`
@@ -33,7 +33,7 @@ The limits (two repairs per render, two regenerations per shot, one repair for l
 
 ## Common mistakes
 
-- Passing a render because the colour passed. The script cannot see drawcords, hands or faces; you can.
+- Passing a render because the colour passed. The script cannot see construction details, hands or faces; you can.
 - Several fixes in one repair. One code per repair; QA again after each.
 - Judging colour from a crop of the lit side. Trust the whole-garment measurement; if it looks wrong, check the mask in `out/cache/masks/`.
 - A shot with a logo: also run verify-logos before the verdict.

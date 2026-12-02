@@ -4,14 +4,14 @@ Read this file fully at the start of every session. It holds the decisions made 
 
 ## The business
 
-Cut Sew Club (https://cutsewclub.vercel.app/) is a B2B apparel sourcing studio in Lahore, Pakistan, with production through a partner factory in Sialkot. We make private-label heavyweight hoodies for US customers:
+Cut Sew Club (https://cutsewclub.vercel.app/) is a B2B apparel sourcing studio in Lahore, Pakistan, with production through a partner factory in Sialkot. We make private-label heavyweight streetwear for US customers. The website lists seven lines (hoodies, tees, team sportswear, jackets, tracksuits, baggy trousers, shorts); the image pipeline covers hoodies, tees, jackets and sportswear jerseys so far:
 
-- Styles: pullover (classic and oversized fit) and full-zip.
-- Fabric: 320, 380 and 450 GSM cotton-rich fleece.
+- Styles: Hoodies: boxy pullover, pullover (classic and oversized fit) and full-zip. Tees: boxy, graphic and long sleeve. Jackets: varsity, work jacket and bomber. Jerseys: soccer, rugby and basketball.
+- Fabric: Hoodies: 320, 380 and 450 GSM cotton-rich fleece. Tees: heavyweight cotton jersey. Jackets: melton wool (varsity), washed cotton canvas (work jacket), nylon twill (bomber). Jerseys: sublimated polyester (soccer), rugby-weight knit or sublimated polyester (rugby), athletic mesh (basketball).
 - Minimum order: 30 pieces.
-- Decoration: flat embroidery, 3D puff embroidery, screen print, woven neck labels, hang tags.
+- Decoration: flat embroidery, 3D puff embroidery, puff print, screen print, sublimation (tees and jerseys), woven neck labels, hang tags.
 - Buyers: small US streetwear brands, merch companies, individuals, and businesses ordering staff or event hoodies.
-- Custom-first: the customer chooses colour, design and decoration. There is no fixed colour range or theme. Website images are samples of what's possible (sample colours, sample designs, each technique and placement), not a stock catalogue. Only the garment itself is fixed: fits, construction, GSM, placements and max sizes.
+- Custom-first: the customer chooses colour, design and decoration. There is no fixed colour range or theme. Website images are samples of what's possible (sample colours, sample designs, each technique and placement), not a stock catalogue. Only the garment itself is fixed: fits, construction, GSM or fabric, placements and max sizes.
 - Positioning: verifiable proof and accountability. The site promises real photos and video of every order.
 
 I'm an AI engineer and an experienced Claude Code user, comfortable with Python and APIs. Skip basics; be concise.
@@ -64,15 +64,27 @@ csc-image-pipeline/
 ├── brand/
 │   ├── brand.json        # name, colours (hex + Pantone), fonts, style_block, captions
 │   ├── cast.json         # the four AI models (below)
+│   ├── garment_kinds.json # per-kind wording: nouns, parts, checks, repairs, vision words, drawing
 │   ├── palette.json      # showcase colours for samples (examples, not limits)
 │   ├── qa_checklist.json # garment QA checklist as data
 │   ├── recipes.json      # dashboard shot types and scenes (style-neutral)
+│   ├── techniques.json   # technique words and composite presets
 │   ├── designs/          # sample designs with invented brand names (step 5)
 │   └── logo/             # placeholder logo until the real one is final
 ├── catalogue/
+│   ├── pullover-boxy.json
 │   ├── pullover-classic.json
 │   ├── pullover-oversized.json
-│   └── zip.json
+│   ├── zip.json
+│   ├── tee-boxy.json
+│   ├── tee-graphic.json
+│   ├── tee-long-sleeve.json
+│   ├── jacket-varsity.json
+│   ├── jacket-work.json
+│   ├── jacket-bomber.json
+│   ├── jersey-soccer.json
+│   ├── jersey-rugby.json
+│   └── jersey-basketball.json
 ├── refs/
 │   ├── anchors/          # approved packshots per style and colour
 │   └── cast/             # approved cast reference sheets
@@ -80,6 +92,7 @@ csc-image-pipeline/
 ├── prompts/              # compiled prompts per shot and provider
 ├── pipeline/
 │   ├── providers/        # cloudflare.py, gemini.py, vision.py (one adapter each)
+│   ├── garments.py       # catalogue, kind, weight and technique reader
 │   ├── specs.py          # dashboard answers -> shot spec, anchor lookup, shot id
 │   ├── compile.py        # spec -> prompts, negatives, QA checklist
 │   ├── router.py
@@ -130,10 +143,12 @@ csc-image-pipeline/
 Sample designs (`brand/designs/`): artwork shown on sample hoodies so customers can picture their own. Always invented brand names, never real brands. Start with hand-made SVGs (exact, free, used to test the logo and composite step), then add Nano Banana Pro designs for variety. Text in a generated design goes through the same logo verification.
 
 Each `catalogue/*.json` holds:
+- a `kind` (hoodie, tee, jacket or jersey)
 - style name, fit description and key measurements
-- GSM options
+- GSM options (hoodies) or named fabric options (tees, jackets, jerseys)
 - no colour list (colour is the customer's choice)
-- construction: hood (double-layer, centre seam), flat drawcords with metal aglets, kangaroo or split pockets, 2x2 rib cuffs and hem, coverstitched seams, zip type for the zip style
+- construction, for hoodies: hood (double-layer, centre seam), flat drawcords with metal aglets, kangaroo or split pockets, 2x2 rib cuffs and hem, coverstitched seams, zip type for the zip style; for tees, jackets and jerseys: what the website states (collar, cuffs, trims, closure, pockets)
+- facts the website and factory haven't confirmed stay TODO and are never prompted
 - how weight looks:
   - 320 GSM drapes softly
   - 380 GSM holds gentle structure
@@ -157,7 +172,7 @@ Each `catalogue/*.json` holds:
   "set": {"set_id": "", "style_block": "", "reference_images": [], "aspect_ratio": "4:5", "resolution": "2K"},
   "shot": {
     "shot_id": "", "purpose": "", "tier": "draft | standard | premium",
-    "garment": {"catalogue": "pullover-oversized", "colour": "washed-black | {\"name\": \"\", \"hex\": \"#RRGGBB\"}", "gsm": 450},
+    "garment": {"catalogue": "pullover-oversized", "colour": "washed-black | {\"name\": \"\", \"hex\": \"#RRGGBB\"}", "gsm": 450 (or "fabric": "<fabric option id>" for a style without GSM)},
     "decoration": [{"type": "3D puff embroidery", "artwork": "brand/logo/placeholder.svg", "placement": "centre chest", "size_cm": 22, "render_mode": "generate_and_verify | placeholder_then_composite"}],
     "labels": {"neck": "", "hang_tag": ""},
     "camera": {"angle": "", "lens": "", "framing": ""},

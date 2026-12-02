@@ -15,6 +15,10 @@
     <symbol id="h-over" viewBox="0 0 100 100"><path d="M36 20 Q50 2 64 20 L86 27 Q93 30 95 40 L98 78 L84 80 L80 52 L80 95 L20 95 L20 52 L16 80 L2 78 L5 40 Q7 30 14 27 Z"/><path d="M40 21 Q50 30 60 21" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="1.5"/><rect x="33" y="64" width="34" height="18" rx="3" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/><path d="M46 24 L45 44 M54 24 L55 44" stroke="rgba(255,255,255,.55)" stroke-width="1.6"/></symbol>
     <symbol id="h-classic" viewBox="0 0 100 100"><path d="M38 20 Q50 3 62 20 L78 26 Q84 29 86 38 L92 80 L80 82 L74 50 L75 95 L25 95 L26 50 L20 82 L8 80 L14 38 Q16 29 22 26 Z"/><path d="M41 21 Q50 29 59 21" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="1.5"/><rect x="35" y="64" width="30" height="17" rx="3" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/><path d="M46 24 L45 43 M54 24 L55 43" stroke="rgba(255,255,255,.55)" stroke-width="1.6"/></symbol>
     <symbol id="h-zip" viewBox="0 0 100 100"><path d="M38 20 Q50 3 62 20 L78 26 Q84 29 86 38 L92 80 L80 82 L74 50 L75 95 L25 95 L26 50 L20 82 L8 80 L14 38 Q16 29 22 26 Z"/><path d="M50 22 L50 95" stroke="rgba(255,255,255,.7)" stroke-width="1.8"/><path d="M30 66 L42 66 M58 66 L70 66" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/></symbol>
+    <symbol id="h-boxy" viewBox="0 0 100 100"><path d="M38 22 Q50 5 62 22 L84 28 Q90 31 91 40 L96 74 L83 76 L80 48 L81 88 L19 88 L20 48 L17 76 L4 74 L9 40 Q10 31 16 28 Z"/><path d="M41 23 Q50 31 59 23" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="1.5"/><rect x="31" y="58" width="38" height="17" rx="3" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/><path d="M46 26 L45 44 M54 26 L55 44" stroke="rgba(255,255,255,.55)" stroke-width="1.6"/></symbol>
+    <symbol id="t-tee" viewBox="0 0 100 100"><path d="M36 14 Q50 26 64 14 L88 24 L97 44 L82 50 L78 42 L78 90 L22 90 L22 42 L18 50 L3 44 L12 24 Z"/><path d="M37 15 Q50 31 63 15" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.8"/><path d="M5 40 L19 46 M95 40 L81 46" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/></symbol>
+    <symbol id="j-jacket" viewBox="0 0 100 100"><path d="M34 13 L42 9 L50 15 L58 9 L66 13 L82 19 Q88 22 90 31 L95 84 L82 86 L78 46 L78 93 L22 93 L22 46 L18 86 L5 84 L10 31 Q12 22 18 19 Z"/><path d="M36 14 L50 30 L64 14 M50 30 L50 93" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.6"/><path d="M22 84 L78 84" stroke="rgba(255,255,255,.35)" stroke-width="1.5"/><path d="M6 76 L19 78 M94 76 L81 78" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/></symbol>
+    <symbol id="s-jersey" viewBox="0 0 100 100"><path d="M33 12 L50 30 L67 12 L88 21 L97 43 L82 49 L78 41 L78 92 L22 92 L22 41 L18 49 L3 43 L12 21 Z"/><path d="M35 13 L50 33 L65 13" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.8"/><path d="M27 46 L27 90 M73 46 L73 90" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/><path d="M5 39 L19 45 M95 39 L81 45" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/></symbol>
   </defs>
 </svg>
 <div class="ui" x-data x-cloak>
@@ -95,7 +99,7 @@
       <label class="lbl" for="brief-text">What do you want to make?</label>
       <div class="field">
         <input id="brief-text" class="in" type="text" maxlength="500" autocomplete="off"
-               placeholder="e.g. olive hoodie with something on the back"
+               placeholder="e.g. navy bomber, plain, product photo"
                x-model="$store.studio.brief.text">
         <button type="submit" class="btn acc" :disabled="$store.studio.brief.busy || !$store.studio.brief.text.trim()">
           <span class="spin" x-show="$store.studio.brief.busy" aria-hidden="true"></span>
@@ -156,14 +160,15 @@
           <p class="tip" :id="'tip-' + s.id" x-show="$store.studio.tipOpen(s)" x-text="s.tip"></p>
 
           <div class="sec-body" :id="'body-' + s.id">
-            <!-- style: tiles with the hoodie drawing in the chosen colour -->
+            <!-- style: tiles with each style's drawing in the chosen colour -->
             <template x-if="$store.studio.view(s) === 'style'">
               <div class="row" role="group" :aria-labelledby="'sec-' + s.id">
                 <template x-for="o in s.options" :key="o.id">
                   <button type="button" class="tile" :disabled="o.disabled"
                           :aria-pressed="String($store.studio.isOn(s, o))" @click="$store.studio.pick(s, o)">
-                    <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" :fill="$store.studio.colourHex()"><use x-bind="$store.studio.hoodie(o.id)"></use></svg>
+                    <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" :fill="$store.studio.colourHex()"><use x-bind="$store.studio.drawing(o.id)"></use></svg>
                     <span x-text="o.label"></span>
+                    <small class="note" x-show="$store.studio.styleNote(o.id)" x-text="$store.studio.styleNote(o.id)"></small>
                     <small x-show="$store.studio.subLine(s, o)" :class="{why: o.disabled}" x-text="$store.studio.subLine(s, o)"></small>
                   </button>
                 </template>
@@ -178,6 +183,7 @@
                           :aria-pressed="String($store.studio.isOn(s, o))" @click="$store.studio.pick(s, o)">
                     <span class="av big" aria-hidden="true" x-text="o.label.charAt(0)"></span>
                     <span x-text="o.label"></span>
+                    <small class="note" x-show="$store.studio.styleNote(o.id)" x-text="$store.studio.styleNote(o.id)"></small>
                     <small x-show="$store.studio.subLine(s, o)" :class="{why: o.disabled}" x-text="$store.studio.subLine(s, o)"></small>
                   </button>
                 </template>
@@ -416,7 +422,7 @@
           </template>
           <template x-for="c in $store.studio.drawnStyle()" :key="c">
             <svg class="prev-h" viewBox="0 0 100 100" aria-hidden="true" focusable="false"
-                 :fill="$store.studio.colourHex()"><use x-bind="$store.studio.hoodie(c)"></use></svg>
+                 :fill="$store.studio.colourHex()"><use x-bind="$store.studio.drawing(c)"></use></svg>
           </template>
           <span class="small prev-note" x-show="!$store.studio.shownImage()">Sketch preview appears here</span></div>
         <template x-if="$store.studio.shownImage()">
@@ -451,6 +457,7 @@
               <div class="small tier" x-show="$store.studio.tierNote()" x-text="$store.studio.tierNote()"></div>
               <p class="small why" x-show="$store.studio.routeNote()" x-text="$store.studio.routeNote()"></p>
               <p class="small why" x-show="$store.studio.anchorNote()" x-text="$store.studio.anchorNote()"></p>
+              <p class="small why style-note" x-show="$store.studio.styleNoteText()" x-text="$store.studio.styleNoteText()"></p>
               <p class="small why prod-note" x-show="$store.studio.productionNote()" x-text="$store.studio.productionNote()"></p>
               <ul class="notes" x-show="$store.studio.preview.warnings && $store.studio.preview.warnings.length"
                   aria-label="Notes about this image">
@@ -560,7 +567,7 @@
                   <img x-bind="$store.studio.imgSrc(f)" alt="">
                 </template>
                 <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" x-show="!$store.studio.jobThumb(j)"
-                     :fill="$store.studio.jobHex(j)"><use x-bind="$store.studio.hoodie(j.answers && j.answers.catalogue)"></use></svg>
+                     :fill="$store.studio.jobHex(j)"><use x-bind="$store.studio.drawing(j.answers && j.answers.catalogue)"></use></svg>
               </span>
               <span class="rj-txt"><span class="rj-title" x-text="$store.studio.jobTitle(j)"></span>
                 <small x-text="$store.studio.jobMeta(j)"></small>
@@ -598,7 +605,7 @@
                     <img x-bind="$store.studio.imgSrc(f)" alt="" @error="$store.studio.imageBroken(f)">
                   </template>
                   <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" x-show="!$store.studio.reviewThumb(it).length"
-                       :fill="$store.studio.jobHex(it)"><use x-bind="$store.studio.hoodie(it.answers && it.answers.catalogue)"></use></svg>
+                       :fill="$store.studio.jobHex(it)"><use x-bind="$store.studio.drawing(it.answers && it.answers.catalogue)"></use></svg>
                 </span>
                 <span class="rj-txt"><span class="rj-title" x-text="it.words"></span>
                   <span><span class="client-badge" :class="{raster: $store.studio.clientRaster(it)}"
@@ -902,7 +909,7 @@
                   <img x-bind="$store.studio.imgSrc(f)" alt="" @error="$store.studio.libraryBroken(f)">
                 </template>
                 <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" x-show="!$store.studio.libraryThumb(it).length"
-                     :fill="$store.studio.libraryHex(it)"><use x-bind="$store.studio.hoodie(it.style)"></use></svg>
+                     :fill="$store.studio.libraryHex(it)"><use x-bind="$store.studio.drawing(it.style)"></use></svg>
                 <span class="ref-badge" x-show="it.reference">Reference packshot</span>
               </span>
               <span class="lb-title" x-text="$store.studio.tileTitle(it)"></span>

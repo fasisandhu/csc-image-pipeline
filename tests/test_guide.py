@@ -188,8 +188,9 @@ def test_review_and_approve_page_renders():
     assert f"up to {COLOUR_CORRECTIONS_PER_RENDER} times per image" in page
     for s in UI_WORDS:
         assert f"**{s}" in page, s  # each button, state and heading it names, in bold as the guide marks them
-    # the rule scopes the server offers (studio.library.scope_options): the kinds of image, or one style
-    assert "all images, packshots, on-model, or one style" in page
+    # the rule scopes the server offers (studio.library.scope_options): the kinds of image, a kind of garment, or one style
+    assert "all images, packshots, on-model, one kind of garment, or one style" in page
+    assert "one kind of garment: hoodies, tees, jackets or jerseys" in page and "one kind of garment" not in guide.render("rules")
 
 
 def test_review_and_approve_numbers_come_from_the_rule_files(monkeypatch):
@@ -374,3 +375,24 @@ def test_client_logo_words_match_the_rules():
     assert all(mark in guide_text for mark in "™℠®©") and logo.MARKS.pattern == "[™℠®©]"
     skill = (root / "plugins" / "csc-studio" / "skills" / "generate-shots" / "SKILL.md").read_text(encoding="utf-8")
     assert "fails after its one repair" in skill and "fails twice" not in skill
+
+
+def test_garments_listed_from_the_catalogue(monkeypatch):
+    page = guide.render("make-a-website-image")
+    assert "Bomber Jacket" in page and "Boxy Tee" in page and "Basketball Jersey" in page
+    assert "{{" not in page
+    from pipeline import garments
+
+    real = garments.catalogues()
+    only = {"tee-boxy": real["tee-boxy"]}
+    monkeypatch.setattr(garments, "catalogues", lambda: only)
+    changed = guide.render("make-a-website-image")
+    assert "Boxy Tee" in changed and "Bomber Jacket" not in changed and "{{" not in changed
+
+
+def test_skills_and_plugin_are_garment_neutral():
+    root = Path(__file__).resolve().parents[1]
+    plugin = (root / "plugins" / "csc-studio" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
+    assert "hoodies, tees, jackets" in plugin and "jerseys" in plugin
+    assert "<gsm or fabric id>" in skill_text("generate-shots")
+    assert "fabric_options" in skill_text("plan-shots")

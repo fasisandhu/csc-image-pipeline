@@ -49,15 +49,15 @@
     technique: 'because you picked a design',
     placement: 'because you picked a design',
     size_cm: 'because you picked a design',
+    fabric: 'because of the style you picked',
   };
   const TILE_VIEWS = { catalogue: 'style', cast: 'cast', design: 'design' };  // other choices: segmented
-  const HOODIES = { 'pullover-classic': '#h-classic', 'pullover-oversized': '#h-over', zip: '#h-zip' };
   const NUMERIC = new Set(['gsm', 'size_cm']);  // option ids are text; the answer is a number
   const HIDE_SUB = new Set(['recipe']);  // a shot's sub ("on-model") repeats its label
   const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
   const SIZE_KEYS = new Set(['ArrowRight', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
   const MAX_COLOUR_NAME = 40;  // the name field's length guard; the server judges the name (words and characters)
-  const NO_COLOUR = '#8d8d94';  // hoodie drawings before a colour is picked
+  const NO_COLOUR = '#8d8d94';  // garment drawings before a colour is picked
   const NOTES = {
     options: "Couldn't load the options; check the studio is running.",
     preview: "Couldn't work out the cost for these choices; check the studio is running.",
@@ -69,10 +69,10 @@
   const ROW_LABELS = {  // short names for the summary rows, keyed by section id
     purpose: 'For', catalogue: 'Style', colour: 'Colour', gsm: 'Weight', recipe: 'Shot', cast: 'Model',
     scene: 'Scene', decoration: 'Decoration', design: 'Design', technique: 'Technique', placement: 'Placement',
-    size_cm: 'Size',
+    size_cm: 'Size', fabric: 'Fabric',
   };
   // picked-up chips read as plain words: these labels are lower-cased ("olive", "screen print")
-  const CHIP_LOWER = new Set(['purpose', 'catalogue', 'colour', 'recipe', 'scene', 'decoration', 'technique', 'placement']);
+  const CHIP_LOWER = new Set(['purpose', 'catalogue', 'colour', 'recipe', 'scene', 'decoration', 'technique', 'placement', 'fabric']);
   const PROVIDERS = { claude: 'Claude', gemini: 'Gemini' };
   // jobs: the server makes them; the page starts them, watches them and shows their images
   const POLL_MS = 2000;
@@ -462,6 +462,7 @@
       // sections / missing: the question list from /api/questions, in server order
       sections: [],
       missing: [],
+      styles: {},  // every style's drawing and note, from /api/questions
       // builder: page state of the sections (NEW badges, open tips, custom colour fields, folding)
       builder: {
         loaded: false, error: '', previewError: '', announce: '',
@@ -749,6 +750,7 @@
         }
         if (seq !== questionsSeq || questionsTimer) return;  // newer answers are on their way
         this.builder.error = '';
+        this.styles = plainObject(res.styles);
         this.applySections(res, sent);
         const said = plainObject(res.problems).colour;  // e.g. a custom colour name that is too long
         this.builder.custom.problem = typeof said === 'string' ? said : '';
@@ -801,7 +803,10 @@
         if (this.builder.byWords.includes(s.id)) return 'NEW \u00b7 from your words';
         return NEW_REASONS[s.id] ? 'NEW \u00b7 ' + NEW_REASONS[s.id] : 'NEW';
       },
-      hoodie(id) { return { href: HOODIES[id] || '#h-classic' }; },  // x-bind object for an SVG <use>
+      // x-bind object for an SVG <use>: the style's own drawing from /api/questions (its catalogue entry's, else its kind's)
+      drawing(id) { return { href: (this.styles[id] || {}).drawing || '#h-classic' }; },
+      // what the factory hasn't confirmed about a style ('' when nothing is left out of its images)
+      styleNote(id) { return (this.styles[id] || {}).note || ''; },
       tipLabel(s) { return 'More about \u201c' + s.title + '\u201d'; },
       toggleTip(s) { this.builder.tips[s.id] = !this.builder.tips[s.id]; },
       tipOpen(s) { return !!this.builder.tips[s.id]; },
@@ -916,7 +921,7 @@
 
       // colour: palette swatches plus a custom name and hex
       swatch(o) { return HEX_RE.test(o.sub) ? o.sub : 'transparent'; },
-      colourHex() {  // the chosen colour, for the hoodie drawings
+      colourHex() {  // the chosen colour, for the garment drawings
         const v = this.answers.colour;
         if (v && typeof v === 'object') return HEX_RE.test(v.hex) ? v.hex : NO_COLOUR;
         const sec = this.sections.find(s => s.id === 'colour');
@@ -1151,6 +1156,10 @@
       anchorNote() {
         return this.preview && this.preview.needs_anchor
           ? 'This colour has no approved reference packshot yet; you will be asked to make it first.' : '';
+      },
+      styleNoteText() {  // the chosen style's unconfirmed-details note (the server's words)
+        const n = this.preview && this.preview.style_note;
+        return typeof n === 'string' ? n : '';
       },
       productionNote() {  // a client logo's shot: the factory's limits are not recorded yet (the server's words)
         const n = this.preview && this.preview.production_note;
@@ -1391,7 +1400,7 @@
       imgSrc(path) { return { src: fileUrl(path) }; },  // x-bind object: the URL is encoded, never raw text
       statusWord(j) { return STATUS_WORDS[j.status] || ''; },
       statusClass(j) { return STATUS_WORDS[j.status] ? 's-' + j.status : ''; },
-      jobWords(j) {  // the shot in plain words, from the option labels: "olive oversized pullover hoodie, on model, front"
+      jobWords(j) {  // the shot in plain words, from the option labels: "olive oversized style, on model, front"
         const a = plainObject(j && j.answers);
         const label = (id, v) => {
           const s = this.sections.find(x => x.id === id);
@@ -1420,7 +1429,7 @@
         return this.isAnchor(j) ? JOB_NOTES.anchor : JOB_NOTES.final;
       },
       errorText(j) { return j.error ? capital(String(j.error)) : JOB_NOTES.noError; },
-      jobHex(j) {  // the job's colour, for the small hoodie drawing in the list
+      jobHex(j) {  // the job's colour, for the small garment drawing in the list
         const v = plainObject(j && j.answers).colour;
         if (v && typeof v === 'object') return HEX_RE.test(v.hex) ? v.hex : NO_COLOUR;
         const sec = this.sections.find(s => s.id === 'colour');
@@ -2100,7 +2109,7 @@
         return this.shownLibrary().length ? '' : LIBRARY_NOTES.none;
       },
       facetLabel(key, v) { const x = this.facetValues(key).find(o => o.value === v); return x ? x.label : capital(String(v || '')); },
-      tileTitle(it) {  // "Olive · Oversized Pullover Hoodie"
+      tileTitle(it) {  // "Olive · <style label>"
         return [it.colour_name || this.facetLabel('colour', it.colour), this.facetLabel('style', it.style)].filter(Boolean).join(' · ');
       },
       tileSub(it) {  // "On model · Maya" / "Packshot", and the decoration: "3D puff embroidery · centre chest"

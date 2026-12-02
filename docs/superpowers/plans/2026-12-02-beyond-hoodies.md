@@ -616,7 +616,7 @@ The website facts were read from the raw HTML of `https://cutsewclub.com/product
 > **Amendment (owner, 2026-12-02): add sportswear jerseys in this task.** A fourth new kind, `jersey`, with three styles from cutsewclub.com's sportswear page:
 > - **soccer jersey**: sublimated;
 > - **rugby jersey**: knit or sublimated polyester, cotton-twill collar;
-> - **basketball jersey**: mesh, sleeveless.
+> - **basketball jersey**: mesh, sleeveless. (Review note, Task 8: "sleeveless" was not on the site, so the catalogue marks the sleeves TODO and offers no sleeve placement until the factory confirms.)
 >
 > Use only the site's words; everything else stays TODO `_confirm`.
 > - Jerseys are tops, so the chest logo scale and the shared placements work as for tees. The basketball jersey has no sleeves, so it gets no sleeve placement.

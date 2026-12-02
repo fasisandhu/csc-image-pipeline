@@ -43,4 +43,4 @@ The commands never retry. After two failures in a run, stop and report the error
 
 ## Anchors
 
-An approved packshot becomes the reference for every later shot of that style and colour. When the user approves one, save it as `refs/anchors/<catalogue>_<colour>_<gsm>_<view>.png` and add it to the set's `reference_images`.
+An approved packshot becomes the reference for every later shot of that style and colour. When the user approves one, save it as `refs/anchors/<catalogue>_<colour>_<gsm or fabric id>_<view>.png` and add it to the set's `reference_images`.

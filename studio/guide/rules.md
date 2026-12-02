@@ -9,3 +9,4 @@
 - Every AI image carries its caption.
 - Keys stay on the host PC.
 - Nothing is sent or published automatically.
+- A rule can also apply to one kind of garment: hoodies, tees or jackets.

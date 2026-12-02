@@ -21,7 +21,7 @@ import pytest
 from PIL import Image
 
 from pipeline import compile as compiler
-from pipeline import finish, ledger, logo, qa
+from pipeline import finish, garments, ledger, logo, qa
 from pipeline.compile import ROOT, compile_file, compile_spec
 from pipeline.providers.vision import VisionResult
 from pipeline.repair import repair_prompt
@@ -115,6 +115,8 @@ OLIVE_MAYA_GREY = dict(ANSWERS)["studio-olive-380-on-model-front-studio-grey"]
 PLAIN = {**_base("pullover-oversized", "packshot-front"), "decoration": "none"}
 DECORATED = {**_base("pullover-oversized", "packshot-front"),
              **_design("oakmere-athletic", "3D puff embroidery", "centre chest", 22)}
+ZIP_PLAIN = {**_base("zip", "packshot-front"), "decoration": "none"}
+ZIP_DECORATED = {**_base("zip", "packshot-front"), **_design("oakmere-athletic", "3D puff embroidery", "left chest", 9)}
 LAYOUT_SKETCH = "refs/anchors/pullover-oversized_olive_380_front.png"  # any tracked image: only its role is pinned
 RULES = [
     {"status": "active", "applies_to": "all", "prompt_text": "The garment hangs straight and evenly on both sides."},
@@ -192,11 +194,15 @@ def capture(monkeypatch, tmp_path) -> dict:
         snap["with_rules"] = _compiled(compile_spec(build_spec(PLAIN)))
 
     plain, decorated = build_spec(PLAIN), build_spec(DECORATED)
+    # the zip repair needs a zip style (brand/repairs.json "needs": "zip", plan 5 Task 4): it is taken on zip specs,
+    # which give the same strings the oversized specs gave at 9566d2e (checked in the Task 1 review)
+    zip_specs = {"plain": build_spec(ZIP_PLAIN), "decorated": build_spec(ZIP_DECORATED)}
     snap["repair"] = {}
     for code in REPAIR_FIX_CODES:
-        runs = {"decorated": repair_prompt(code, decorated)}
+        on_plain, on_decorated = (zip_specs["plain"], zip_specs["decorated"]) if code == "zip" else (plain, decorated)
+        runs = {"decorated": repair_prompt(code, on_decorated)}
         if not code.startswith("logo_"):
-            runs["plain"] = repair_prompt(code, plain)
+            runs["plain"] = repair_prompt(code, on_plain)
         snap["repair"][code] = runs
 
     snap["alt_text"] = {name: finish.alt_text(specs[name]) for name in names}
@@ -230,7 +236,8 @@ def capture(monkeypatch, tmp_path) -> dict:
     logo.placement_geometry(placed, "left chest")
     snap["geometry"] = _FakeVision.seen["ask"]
     brain = _FakeBrain()
-    tasks.visual_review(placed, compiled["ovs-wblack-450-anchor-front"]["qa"], brain)
+    tasks.visual_review(placed, compiled["ovs-wblack-450-anchor-front"]["qa"], brain,
+                        kind=garments.kind_for_spec(decorated))
     snap["visual_review"] = brain.prompts
 
     snap["change_codes"] = {name: library.change_codes(specs[name]) for name in names}
@@ -240,6 +247,13 @@ def capture(monkeypatch, tmp_path) -> dict:
     snap["smoke"] = {"DRAFT_PROMPT": smoke.DRAFT_PROMPT, "REF_PROMPT": smoke.REF_PROMPT,
                      "FINAL_PROMPT": smoke.FINAL_PROMPT}
     return json.loads(json.dumps(snap, ensure_ascii=False))  # tuples become lists, as in the file
+
+
+# The plan's one named exception (plan 5, Task 4): the full-zip's shoulder is TODO, so from Task 4 shoulder_seam is not
+# offered on a zip shot (it would render "TODO: set-in or dropped"). Applied to the expected value here; the snapshot
+# file is never edited. (key, entry) -> the expected value, given the file's.
+ZIP_NAMES = tuple(name for name, a in ANSWERS if a["catalogue"] == "zip")
+EXCEPTIONS = {("change_codes", name): (lambda want: [c for c in want if c != "shoulder_seam"]) for name in ZIP_NAMES}
 
 
 def test_hoodie_strings_unchanged(monkeypatch, tmp_path):
@@ -256,9 +270,19 @@ def test_hoodie_strings_unchanged(monkeypatch, tmp_path):
         if isinstance(want[key], dict) and isinstance(got[key], dict):
             assert sorted(got[key]) == sorted(want[key]), f"{key}: entries differ"
             for sub in want[key]:
-                assert got[key][sub] == want[key][sub], f"{key}[{sub!r}] changed"
+                expected = EXCEPTIONS.get((key, sub), lambda w: w)(want[key][sub])
+                assert got[key][sub] == expected, f"{key}[{sub!r}] changed"
         else:
             assert got[key] == want[key], f"{key} changed"
+
+
+def test_the_named_exception_is_exactly_one_code():
+    """The EXCEPTIONS table removes shoulder_seam from the zip shots' change codes and nothing else; the file keeps it."""
+    want = json.loads(SNAPSHOT.read_text(encoding="utf-8"))["change_codes"]
+    assert ZIP_NAMES and set(EXCEPTIONS) == {("change_codes", name) for name in ZIP_NAMES}
+    for name in ZIP_NAMES:
+        assert "shoulder_seam" in want[name], name
+        assert [c for c in want[name] if c not in EXCEPTIONS[("change_codes", name)](want[name])] == ["shoulder_seam"]
 
 
 def test_real_ids_and_anchors_unchanged():

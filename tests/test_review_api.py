@@ -419,7 +419,7 @@ def test_draft_rule_one_positive_sentence_and_known_scope():
     brain.answer = {"prompt_text": '  "The hood stands up\n in a full, rounded shape."  ', "applies_to": "zip"}
     assert draft_rule("hood flat", brain) == {"prompt_text": "The hood stands up in a full, rounded shape.",
                                               "applies_to": "zip"}
-    assert rule_scopes() == ["all", "packshot", "on_model", "pullover-classic", "pullover-oversized", "zip"]
+    assert rule_scopes() == ["all", "packshot", "on_model", "hoodie", "pullover-classic", "pullover-oversized", "zip"]
     for text in (" ".join(["word"] * 41), "Show the hood. Make it big.", "Do not show a flat hood.",
                  "Never flatten the hood.", "", None, 42):
         brain.answer = {"prompt_text": text, "applies_to": "all"}
@@ -432,6 +432,19 @@ def test_draft_rule_one_positive_sentence_and_known_scope():
     assert draft_rule("x", brain) == {"prompt_text": "", "applies_to": "all"}
     brain.error = "down"
     assert draft_rule("x", brain) == {"prompt_text": "", "applies_to": "all"}
+
+
+def test_change_offers_only_codes_the_style_has(env, client):
+    """Plan 5 Task 4: a code whose `needs` the style lacks is never offered, and the change route refuses it. The
+    full-zip's shoulder is TODO, so shoulder_seam is not a change there; its zip is."""
+    j = env.final({**PLAIN, "catalogue": "zip"})
+    codes = [c["code"] for c in client.get(f"/api/reviews/{j.id}").json()["changes"]]
+    assert "shoulder_seam" not in codes and "zip" in codes
+    r = post(client, j.id, "change", {"code": "shoulder_seam"})
+    assert r.status_code == 422 and len(steps(j.id)) == 1 and job(j.id)["review"] == "ready"
+    r = post(client, j.id, "change", {"code": "zip"})
+    assert r.status_code == 200, r.text
+    assert steps(j.id)[-1]["code"] == "zip"
 
 
 def test_change_respects_limits_and_single_running(env, client):

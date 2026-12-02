@@ -20,7 +20,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .designs import NOT_CONFIRMED, design_for, is_client, is_raster, ref_png
-from .garments import CompileError, checklist_tags, construction_parts, is_missing, kind_of, load_catalogue
+from .garments import (CompileError, article, checklist_tags, construction_parts, is_missing, kind_of,
+                       load_catalogue)
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS_DIR = ROOT / "specs"                      # hand-written specs (tracked): never a client's
@@ -32,7 +33,8 @@ RASTER_PLACEHOLDER = ("A raster client logo can't be placed later; it must be re
                       "(generate_and_verify).")
 WORD_RANGE = (120, 220)
 # Rejection notes become rules here (finish.record_verdict); a person switches each on. Only status "active" rules
-# whose applies_to matches the shot ("all", "packshot" or "on_model", or the catalogue id) reach a prompt.
+# whose applies_to matches the shot ("all", "packshot" or "on_model", its garment kind's id, or the catalogue id) reach
+# a prompt.
 RULES_PATH = ROOT / "brand" / "prompt_rules.json"
 
 # Reference roles every kind shares. The anchor and layout roles name garment parts, so each kind holds its own
@@ -88,12 +90,6 @@ def _sentence(text: str) -> str:
 def _join(items: list[str], sep: str = ", ") -> str:
     items = [i for i in items if i]
     return items[0] if len(items) == 1 else sep.join(items[:-1]) + sep.rstrip() + " and " + items[-1]
-
-
-def _a(phrase: str) -> str:
-    """Indefinite article for a phrase: "an oversized", "an 85mm", "a 50mm"."""
-    w = phrase.strip().lower()
-    return "an" if w[:1] in "aeiou" or w.startswith(("8", "11", "18")) else "a"
 
 
 def _lower_first(text: str) -> str:
@@ -161,7 +157,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
         fit = f"{fit}, {shoulder} shoulder" if fit else f"{shoulder} shoulder"
 
     garment_text = " ".join(filter(None, [
-        _sentence(f"The garment is {_a(cat['style_name'])} {cat['style_name'].lower()} in {weight}" + (f": {fit}" if fit else "")),
+        _sentence(f"The garment is {article(cat['style_name'])} {cat['style_name'].lower()} in {weight}" + (f": {fit}" if fit else "")),
         _sentence(f"The fabric {weight_look}"),
         _sentence(f"The colour is {colour_text}"),
         _sentence(f"Construction: {_join(construction, '; ')}"),
@@ -239,7 +235,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
     # --- camera, light, style ------------------------------------------------------------
     cam = shot["camera"]
     camera_text = _sentence(f"Camera: {cam['angle']}, {cam['lens']} lens, {cam['framing']}")
-    scopes = {"all", cat["id"], "on_model" if m.get("present") else "packshot"}
+    scopes = {"all", kind["id"], cat["id"], "on_model" if m.get("present") else "packshot"}
     used = [r for r in load_rules()["rules"]
             if r.get("status") == "active" and r.get("applies_to") in scopes and r.get("prompt_text")]
     rule_text = " ".join(_sentence(r["prompt_text"]) for r in used)

@@ -217,10 +217,11 @@ def longest_answers() -> list[dict]:
 
 def longest_prompt_words(scope: str = "all") -> int:
     """The most words (as compile_spec counts them, active prompt rules included) of any dashboard prompt a rule
-    with this applies_to reaches: "all", "packshot", "on_model" or a catalogue id."""
+    with this applies_to reaches: "all", "packshot", "on_model", a garment kind's id or a catalogue id."""
     recipes = load_recipes()["recipes"]
 
     def reached(a: dict) -> bool:
         model = bool(recipes[a["recipe"]]["model"])
-        return scope in ("all", a["catalogue"]) or scope == ("on_model" if model else "packshot")
+        return (scope in ("all", a["catalogue"]) or scope == ("on_model" if model else "packshot")
+                or scope == kind_of(load_catalogue(a["catalogue"]))["id"])
     return max((compile_spec(build_spec(a)).word_count for a in longest_answers() if reached(a)), default=0)

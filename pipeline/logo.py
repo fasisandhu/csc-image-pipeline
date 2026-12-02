@@ -26,7 +26,7 @@ from PIL import Image
 
 from . import artwork, designs, garments, ledger
 from .colour import de2000, hex_to_rgb, lab_to_srgb, robust_median_lab, srgb_to_lab
-from .compile import _a, is_missing, load_json
+from .compile import is_missing, load_json
 from .designs import design_for, is_client, is_raster, rgba_png
 
 ROOT = ledger.ROOT
@@ -142,7 +142,8 @@ def verify(image: Path) -> dict:
     """Verify each rendered decoration: text read by vision (exact, unless the design has no text), outline IoU,
     ink colour and size. A measurement that could not be made fails: no torso panel to scale from ("size",
     logo_size), no ink pixels or no ink colours to compare with ("ink", logo_colour). Raises LogoError before any
-    vision call when a decoration's artwork has no design record. Records one `logo_verify` ledger event."""
+    vision call when a decoration's artwork has no design record, and garments.CompileError when the shot's garment
+    kind cannot be told (its catalogue entry or kind is unknown). Records one `logo_verify` ledger event."""
     from .providers.vision import GeminiVision
     from .qa import load_rgb, rel, spec_path
 
@@ -376,7 +377,7 @@ def geometry_prompt(kind: dict, placement: str) -> str:
     """The placement-geometry vision prompt, in the garment kind's words (noun, logo.panel, logo.occluders)."""
     noun, logo = kind["noun"], kind["logo"]
     return (
-        f"This is {_a(noun)} {noun}. Return one JSON object with: "
+        f"This is {garments.article(noun)} {noun}. Return one JSON object with: "
         f"\"centre\": [y, x], the centre of the {placement} print area (left and right are the wearer's); "
         f"\"torso_box\": [ymin, xmin, ymax, xmax], {logo['panel']}; "
         "\"occluders\": a list of objects that hang or sit in front of the fabric near that print area, "
@@ -437,8 +438,8 @@ def composite(image: Path, artwork: str, placement: str, size_cm: float, preset:
               geometry: dict | None = None) -> tuple[np.ndarray, dict]:
     """Place the real artwork on the garment: scale from size_cm, follow folds with a displacement
     map from the fabric, carry the fabric's light and texture, then apply the decoration finish.
-    Raster artwork, an unconfirmed client logo and an image without a logged shot (no garment kind to scale by)
-    are refused (LogoError) before anything is read or spent."""
+    Raster artwork, an unconfirmed client logo, an image without a logged shot and a logged shot whose spec is
+    missing or unreadable (no garment kind to scale by) are refused (LogoError) before anything is read or spent."""
     from .qa import load_rgb
 
     refusal = placement_refusal(artwork)
@@ -446,9 +447,13 @@ def composite(image: Path, artwork: str, placement: str, size_cm: float, preset:
         raise LogoError(refusal)
     p = PRESETS[preset]
     # scale by the image's own style (its logged shot), known before anything is read or spent
-    spec = _logged_spec((ledger.find(image) or {}).get("shot_id"))
-    if spec is None:
+    shot_id = (ledger.find(image) or {}).get("shot_id")
+    if not shot_id:
         raise LogoError(f"{Path(image).name}: no logged shot to tell its garment kind")
+    spec = _logged_spec(shot_id)
+    if spec is None:
+        raise LogoError(f"{Path(image).name}: the spec of its shot {shot_id} is missing or unreadable, so its garment "
+                        "kind can't be told")
     try:
         chest_cm, chest_assumed = _scale(spec)
     except garments.CompileError as e:
@@ -560,6 +565,9 @@ def _run() -> int:
     size_cm = args.size_cm or design.get("suggested", {}).get("size_cm")
     preset = args.preset or TECHNIQUE_PRESET.get(design.get("suggested", {}).get("technique", ""), "print")
     source, spec = _spec_for(image)
+    # the words the scale warning uses, from the image's own shot (composite scales by it): told before anything is
+    # written, so a kind that can't be told stops here with nothing saved
+    scale_words = garments.kind_for_spec(spec)["logo"]["scale_words"]
     entry = source
     if args.as_shot:
         entry = {**entry, "shot_id": args.as_shot, "root": entry.get("root") or entry.get("file")}
@@ -578,7 +586,6 @@ def _run() -> int:
     rgb, info = composite(image, artwork, placement, size_cm, preset)
     out = _derived(image, f"logo-{Path(artwork).stem}", rgb, entry, "composite", {"composite": info})
     if info["chest_cm_assumed"]:
-        scale_words = garments.kind_for_image(image)["logo"]["scale_words"]
         print(f"warn  {scale_words} not in catalogue; assumed {info['chest_cm']} cm for scale")
     print(f"composited -> {rel(out)}  ({info['preset']}, {info['size_cm']} cm, {info['px_per_cm']} px/cm)")
     return 0

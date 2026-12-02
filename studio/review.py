@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from pipeline import ledger, logo, qa
+from pipeline import garments, ledger, logo, qa
 from pipeline.compile import ROOT, CompileError, is_missing, load_json, resolve_colour
 from pipeline.providers import ProviderError
 
@@ -77,6 +77,19 @@ def _incomplete(colour: dict | None, visual: dict) -> str | None:
     return None
 
 
+def _applicable(visual: dict, cat: dict) -> dict:
+    """The visual review with each failed line's code dropped when the style does not have the part that code needs
+    (garments.code_applies): the fault stands with no code, so the check is incomplete and a person looks."""
+    rules = load_json("brand/repairs.json")["codes"]
+
+    def keep(line: dict) -> dict:
+        code = line.get("code")
+        if line.get("ok") is False and code and not garments.code_applies(code, rules.get(code) or {}, cat):
+            return {**line, "code": None}
+        return line
+    return {**visual, "lines": [keep(line) for line in visual["lines"]]}
+
+
 def run_checks(image: Path, shot_id: str, user: str) -> dict:
     """Check one render. Returns {colour, stray, logo, visual, codes, next, next_code, complete, reason,
     face_unchecked}.
@@ -104,8 +117,10 @@ def run_checks(image: Path, shot_id: str, user: str) -> dict:
     brain = get_brain(user)  # a settings error stops here, before anything is spent
 
     found: dict = {"colour": None, "stray": None, "logo": None}
-    stopped, step = None, "colour"
+    stopped, step, kind, cat = None, "colour", None, None
     try:
+        cat = garments.load_catalogue(shot["garment"]["catalogue"])
+        kind = garments.kind_of(cat)
         found["colour"] = qa.colour_check(image, target, on_model)
         step = "stray"
         found["stray"] = qa.stray_text_check(image, qa.allowed_texts(spec))
@@ -125,7 +140,7 @@ def run_checks(image: Path, shot_id: str, user: str) -> dict:
         visual = {"lines": [], "error": "There were no checklist lines for the AI visual review."}
     else:
         try:
-            visual = visual_review(image, checklist, brain, user=user)
+            visual = _applicable(visual_review(image, checklist, brain, user=user, kind=kind), cat)
         except BrainError:  # already recorded in the ledger by the brain, with its detail
             visual = {"lines": [], "error": "The AI visual review did not answer."}
 

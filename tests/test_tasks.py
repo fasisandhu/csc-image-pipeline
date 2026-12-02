@@ -103,3 +103,78 @@ def test_validation_repeats_until_nothing_changes(monkeypatch):
     assert r["answers"] == {"recipe": "packshot-front", "decoration": "design"}
     r = run({"recipe": "packshot-front", "decoration": "design", "placement": "full back", "size_cm": 20})
     assert r["answers"] == {"recipe": "packshot-front", "decoration": "design", "size_cm": 20}
+
+
+# --- plan 5 Task 4: the brain names the garment kind ------------------------------------------------------------------
+def _snapshot() -> dict:
+    import json
+    from pathlib import Path
+
+    return json.loads((Path(__file__).parent / "snapshots" / "hoodie.json").read_text(encoding="utf-8"))
+
+
+def test_visual_review_names_the_kind_and_its_codes(monkeypatch, tmp_path):
+    import copy
+
+    from pipeline import garments
+    from studio.tasks import visual_review
+
+    snap = _snapshot()
+    checklist = snap["compiled"]["ovs-wblack-450-anchor-front"]["qa"]
+    hoodie = {**garments.kinds()["hoodie"], "id": "hoodie"}
+    brain = FakeBrain({"lines": []})
+    visual_review(tmp_path / "zz-test.png", checklist, brain, kind=hoodie)
+    assert [c[1] for c in brain.calls] == snap["visual_review"]  # a hoodie's prompt is unchanged, word for word
+
+    zz = copy.deepcopy(hoodie)
+    zz.update(noun="zz", plural="zzs", repair_codes=["hands"])
+    brain = FakeBrain({"lines": [{"text": checklist[0], "ok": False, "code": "drawcord_shape", "note": "x"}]})
+    v = visual_review(tmp_path / "zz-test.png", checklist, brain, kind=zz)
+    task, prompt, schema, _ = brain.calls[0]
+    assert prompt.startswith("Look at this zz image") and "what zzs usually look like" in prompt
+    assert prompt.endswith("Reason codes: hands")
+    item = schema["properties"]["lines"]["items"]
+    assert [c for alt in item["properties"]["code"]["anyOf"] for c in alt.get("enum", [])] == ["hands"]
+    assert v["lines"][0]["ok"] is False and v["lines"][0]["code"] is None  # a code of another kind is dropped
+
+    brain = FakeBrain({"lines": []})  # no kind: the neutral words and every code, as before
+    visual_review(tmp_path / "zz-test.png", checklist, brain)
+    prompt = brain.calls[0][1]
+    assert prompt.startswith("Look at this garment image") and "what garments usually look like" in prompt
+
+
+def test_read_brief_and_draft_rule_wording():
+    from pipeline import garments
+    from studio.tasks import draft_rule, rule_scopes
+
+    b = FakeBrain({})
+    read_brief("olive hoodie", b)
+    assert b.calls[0][1].startswith("Read this garment image request and fill in only what the text states or "
+                                    "clearly implies. ")
+
+    hoodie = {**garments.kinds()["hoodie"], "id": "hoodie"}
+    b = FakeBrain({"prompt_text": "The hood stands up.", "applies_to": "hoodie"})
+    assert draft_rule("hood flat", b, kind=hoodie) == {"prompt_text": "The hood stands up.", "applies_to": "hoodie"}
+    _, prompt, schema, _ = b.calls[0]
+    assert "AI-generated hoodie image" in prompt and "The hood stands up in a full, rounded shape." in prompt
+    assert "one kind of garment: hoodie, or one style id: pullover-classic, pullover-oversized, zip." in prompt
+    assert "hoodie" in schema["properties"]["applies_to"]["enum"]
+    assert schema["properties"]["applies_to"]["enum"] == rule_scopes() == [
+        "all", "packshot", "on_model", *garments.kinds(), *garments.catalogues()]
+
+    b = FakeBrain({"prompt_text": "", "applies_to": "all"})
+    draft_rule("too dark", b)  # no kind: neutral words and a garment-neutral example
+    prompt = b.calls[0][1]
+    assert "AI-generated garment image" in prompt and "The fabric lies in smooth, even folds." in prompt
+    assert "hood" not in prompt.replace("one kind of garment: hoodie", "")
+
+
+def test_kind_scope_names():
+    from pipeline import garments
+    from studio import library, tasks
+
+    kinds = garments.kinds()
+    labels = {o["value"]: o["label"] for o in library.scope_options()}
+    assert [o["value"] for o in library.scope_options()] == tasks.rule_scopes()
+    assert all(labels[k] == kinds[k]["label"] for k in kinds)
+    assert labels["hoodie"] == "Hoodies" and labels["pullover-oversized"] == "Oversized Pullover Hoodie"

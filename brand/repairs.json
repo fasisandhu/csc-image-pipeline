@@ -1,73 +1,98 @@
 {
-  "_note": "QA reason codes. fix: repair (one-change edit), finish (free post-process), regenerate. Rejection notes from the user become new codes or prompt rules.",
+  "_note": "QA reason codes. fix: repair (one-change edit), finish (free post-process), regenerate. words: the code in plain words for the Review tab (\"Fix the zip\"). needs: the catalogue part a code repairs, as a construction key or a top-level field; the code applies only to a style that has it confirmed (pipeline.garments.code_applies). Rejection notes from the user become new codes or prompt rules.",
   "codes": {
     "drawcord_shape": {
       "fix": "repair",
+      "needs": "drawcords",
+      "words": "the drawcords",
       "instruction": "the two drawcords: make them flat woven drawcords about 1 cm wide in the garment colour, equal length, hanging straight, ending in short metal aglets and passing through the metal eyelets"
     },
     "drawcord_count": {
       "fix": "repair",
+      "needs": "drawcords",
+      "words": "the number of drawcords",
       "instruction": "the drawcords: exactly two drawcords of equal length, one through each metal eyelet, each ending in a short metal aglet"
     },
     "rib_width": {
       "fix": "repair",
+      "needs": "cuffs_hem",
+      "words": "the cuffs and hem",
       "instruction": "the cuffs and hem: even 2x2 rib of consistent width, clearly distinct from the body fleece"
     },
     "shoulder_seam": {
       "fix": "repair",
+      "needs": "shoulder",
+      "words": "the shoulder seams",
       "instruction": "the shoulder seams: {shoulder} shoulder seams matching the fit"
     },
     "pocket_shape": {
       "fix": "repair",
+      "needs": "pockets",
+      "words": "the pocket",
       "instruction": "the kangaroo pocket: symmetrical openings on both sides, the pocket attached at the hem"
     },
     "hood_shape": {
       "fix": "repair",
+      "needs": "hood",
+      "words": "the hood",
       "instruction": "the hood: a double-layer hood with a centre seam that holds its shape"
     },
     "zip": {
       "fix": "repair",
+      "needs": "zip",
+      "words": "the zip",
       "instruction": "the zip: one continuous metal zip with even teeth and a single pull, running from hem to neck"
     },
     "hands": {
       "fix": "repair",
+      "words": "the hands",
       "instruction": "the hands: natural hands with five fingers each, clearly separate from the pocket"
     },
     "unintended_text": {
       "fix": "repair",
+      "words": "stray text",
       "instruction": "remove all text, letters and logos from the garment and background, leaving plain fabric",
       "instruction_decorated": "remove any text, letters or logos other than the {text} {technique} at the {placement}, leaving the rest of the garment and background plain"
     },
     "logo_text": {
       "fix": "repair",
+      "words": "the logo text",
       "instruction": "the logo at the {placement}: reproduce the artwork in Image 2 exactly, with the text \"{text}\" spelled exactly, same size and position, same {technique} finish"
     },
     "logo_shape": {
       "fix": "repair",
+      "words": "the logo shape",
       "instruction": "the logo at the {placement}: reproduce the shapes and proportions of the artwork in Image 2 exactly, same size and position, same {technique} finish"
     },
     "logo_colour": {
       "fix": "repair",
+      "words": "the logo colours",
       "instruction": "the logo at the {placement}: use exactly the colours of the artwork in Image 2, same size, position and {technique} finish"
     },
     "logo_size": {
       "fix": "repair",
+      "words": "the logo size",
       "instruction": "the size of the logo at the {placement}: scale it to about {size_cm} cm wide, which is about {torso_share}% of the {scale_words}, keeping its design, position and {technique} finish"
     },
     "drape_too_thin": {
-      "fix": "regenerate"
+      "fix": "regenerate",
+      "words": "the fabric weight"
     },
     "face": {
-      "fix": "regenerate"
+      "fix": "regenerate",
+      "words": "the face"
     },
     "framing": {
-      "fix": "regenerate"
+      "fix": "regenerate",
+      "words": "the framing"
     },
     "colour_wrong": {
-      "fix": "regenerate"
+      "fix": "regenerate",
+      "words": "the colour"
     },
     "colour_drift": {
-      "fix": "finish"
+      "fix": "finish",
+      "words": "the colour shade"
     }
   },
   "limits": {

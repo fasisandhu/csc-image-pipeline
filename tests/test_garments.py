@@ -332,3 +332,185 @@ def test_alt_text_and_front_placements_read_the_kind(monkeypatch):
     kind["logo"]["front_placements"] = ["left chest"]
     assert worker.front_packshot(packshot) is False
     assert not hasattr(worker, "FRONT_PLACEMENTS") and not hasattr(logo, "ASSUMED_CHEST_WIDTH_CM")
+
+
+# --- Task 4: the studio follows the kind (change codes, needs, rule scopes) ----------------------------------------
+ZIP = {**OVERSIZED, "catalogue": "zip"}
+CLASSIC = {**OVERSIZED, "catalogue": "pullover-classic"}
+ZIP_ON_MODEL = {**ZIP, "recipe": "on-model-front", "cast": "Maya", "scene": "warm-studio"}
+
+
+def _snapshot() -> dict:
+    return json.loads((garments.ROOT / "tests" / "snapshots" / "hoodie.json").read_text(encoding="utf-8"))
+
+
+def test_code_applies_needs_a_confirmed_part():
+    codes = _brand("repairs.json")["codes"]
+    oversized, zipped = load_catalogue("pullover-oversized"), load_catalogue("zip")
+    assert codes["zip"]["needs"] == "zip" and codes["shoulder_seam"]["needs"] == "shoulder"
+    assert garments.code_applies("zip", codes["zip"], zipped)
+    assert not garments.code_applies("zip", codes["zip"], oversized)  # construction "zip": null
+    assert garments.code_applies("shoulder_seam", codes["shoulder_seam"], oversized)  # top-level "shoulder"
+    assert not garments.code_applies("shoulder_seam", codes["shoulder_seam"], zipped)  # "TODO: set-in or dropped"
+    assert garments.code_applies("hands", codes["hands"], zipped)  # no needs: always
+    assert not garments.code_applies("zip", codes["zip"], {**zipped, "construction": {"zip": {"type": "TODO"}}})
+    assert not garments.code_applies("hood_shape", codes["hood_shape"], {"construction": {}})  # neither place
+
+
+def test_change_codes_follow_kind_and_needs(monkeypatch, tmp_path):
+    from pipeline.repair import repair_prompt
+    from studio import library
+
+    snap = _snapshot()
+    for name, spec in snap["specs"].items():
+        want = snap["change_codes"][name]
+        if spec["shot"]["garment"]["catalogue"] == "zip":  # the plan's one named exception
+            want = [c for c in want if c != "shoulder_seam"]
+        assert library.change_codes(spec) == want, name
+
+    zipped, pullover, classic = build_spec(ZIP), build_spec(OVERSIZED), build_spec(CLASSIC)
+    assert "zip" in library.change_codes(zipped) and "zip" not in library.change_codes(pullover)
+    assert "shoulder_seam" not in library.change_codes(zipped)
+    assert "shoulder_seam" in library.change_codes(pullover) and "shoulder_seam" in library.change_codes(classic)
+    assert library.change_codes({"shot": {"garment": {"catalogue": "no-such-style"}}}) == []
+
+    with pytest.raises(SystemExit, match="error: shoulder_seam needs the style's shoulder, which is not confirmed"):
+        repair_prompt("shoulder_seam", zipped)
+    with pytest.raises(SystemExit, match="error: zip needs the style's zip, which is not confirmed"):
+        repair_prompt("zip", pullover)
+
+    # the kind's repair_codes decide, in their order
+    kind = _patched(monkeypatch, repair_codes=["hands", "rib_width", "drape_too_thin"])
+    assert library.change_codes(build_spec(ON_MODEL)) == ["hands", "rib_width"]
+    assert kind["repair_codes"] == ["hands", "rib_width", "drape_too_thin"]
+
+
+class _ReviewBrain:
+    """Fails one checklist line with one code; passes the rest."""
+
+    def __init__(self, line_start: str, code: str):
+        self.line_start, self.code, self.calls = line_start, code, []
+
+    def ask_json(self, task, prompt, schema, images=(), user="owner"):
+        from types import SimpleNamespace
+
+        self.calls.append(schema)
+        texts = schema["properties"]["lines"]["items"]["properties"]["text"]["enum"]
+        bad = lambda t: t.startswith(self.line_start)  # noqa: E731
+        return SimpleNamespace(data={"lines": [{"text": t, "ok": not bad(t), "code": self.code if bad(t) else None,
+                                                "note": "seen"} for t in texts]}, provider="fake", fallback=False)
+
+
+def _checks_env(monkeypatch, tmp_path, answers: dict, brain) -> tuple[dict, list]:
+    from pipeline import ledger
+    from studio import review
+
+    spec = build_spec(answers)
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    image = garments.ROOT / "out" / "finals" / "zz-test-kind_final.jpg"  # never opened: every check is a fake
+    rows = [{"status": "ok", "shot_id": spec["shot"]["shot_id"], "phase": "final",
+             "file": f"out/finals/{image.name}", "tier": "standard"}]
+    monkeypatch.setattr(ledger, "entries", lambda: rows)
+    monkeypatch.setattr(ledger, "record", lambda e: rows.append(e) or e)
+    monkeypatch.setattr(qa, "spec_path", lambda shot_id: path)
+    monkeypatch.setattr(qa, "colour_check", lambda *a: {"result": "pass", "code": None, "mask_source": "fake"})
+    monkeypatch.setattr(qa, "stray_text_check", lambda *a: {"result": "pass", "code": None, "found": [], "stray": []})
+    monkeypatch.setattr(review, "get_brain", lambda user, fast=False: brain)
+    return review.run_checks(image, spec["shot"]["shot_id"], "owner"), rows
+
+
+def test_unmet_code_from_the_check_is_never_repaired(monkeypatch, tmp_path):
+    # a zip shot: the brain blames the shoulder line on shoulder_seam, which needs a confirmed shoulder
+    brain = _ReviewBrain("Shoulder seam", "shoulder_seam")
+    r, rows = _checks_env(monkeypatch, tmp_path, ZIP, brain)
+    (line,) = [x for x in r["visual"]["lines"] if x["text"].startswith("Shoulder seam")]
+    assert line["ok"] is False and line["code"] is None  # the fault stands; its code is dropped
+    assert "shoulder_seam" in [c for alt in brain.calls[0]["properties"]["lines"]["items"]["properties"]["code"]
+                               ["anyOf"] for c in alt.get("enum", [])]  # the brain's list stays kind-wide
+    assert r["codes"] == [] and r["complete"] is False and (r["next"], r["next_code"]) == ("flag", None)
+    assert [e["next"] for e in rows if e.get("event") == "qa"] == ["flag"]
+
+    # the same fault on an oversized shot keeps its code and is repaired
+    r, _ = _checks_env(monkeypatch, tmp_path, OVERSIZED, _ReviewBrain("Shoulder seam", "shoulder_seam"))
+    assert r["codes"] == ["shoulder_seam"] and (r["next"], r["next_code"]) == ("repair", "shoulder_seam")
+
+
+def test_worker_never_queues_an_unmet_code(monkeypatch, tmp_path):
+    from studio import worker
+
+    r, _ = _checks_env(monkeypatch, tmp_path, ZIP, _ReviewBrain("Shoulder seam", "shoulder_seam"))
+    state, reason, then = worker.Worker._decide(None, None, {"input": "out/finals/x.jpg"}, {"spec": {}}, r)
+    assert (state, then) == ("needs_person", None)
+
+
+def test_kind_scope_reaches_only_its_kind(monkeypatch, tmp_path):
+    from pipeline import specs
+
+    rules = tmp_path / "rules.json"
+    rules.write_text(json.dumps({"rules": [{"status": "active", "applies_to": "hoodie",
+                                            "prompt_text": "The hem sits level all the way around the body."}]}),
+                     encoding="utf-8")
+    monkeypatch.setattr(compiler, "RULES_PATH", rules)
+    paragraph = compiler.compile_spec(build_spec(OVERSIZED)).prompts["paragraph"]
+    assert "The hem sits level all the way around the body." in paragraph
+    assert specs.longest_prompt_words("hoodie") == specs.longest_prompt_words("all") > 0
+    assert specs.longest_prompt_words("hoodie") >= specs.longest_prompt_words("zip")
+    rules.write_text(json.dumps({"rules": [{"status": "active", "applies_to": "tee",
+                                            "prompt_text": "The hem sits level all the way around the body."}]}),
+                     encoding="utf-8")
+    assert "The hem sits level" not in compiler.compile_spec(build_spec(OVERSIZED)).prompts["paragraph"]
+
+
+def _qa_cli(monkeypatch, tmp_path, answers: dict, *fail: str) -> tuple[int, list[str], list]:
+    import dotenv
+
+    from pipeline import ledger
+
+    spec = build_spec(answers)
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    image = garments.ROOT / "out" / "finals" / "zz-test-cli_final.jpg"
+    rows = [{"status": "ok", "shot_id": spec["shot"]["shot_id"], "phase": "final", "file": f"out/finals/{image.name}"}]
+    calls = []
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setattr(ledger, "entries", lambda: rows)
+    monkeypatch.setattr(ledger, "record", lambda e: rows.append(e) or e)
+    monkeypatch.setattr(qa, "spec_path", lambda shot_id: path)
+    monkeypatch.setattr(qa, "colour_check", lambda *a: calls.append("colour") or pytest.fail("colour check ran"))
+    monkeypatch.setattr(qa.shutil, "move", lambda src, dest: pytest.fail("moved"))
+    code = qa.main([str(image), "--fail", *fail])
+    return code, rows[1:], calls
+
+
+def test_qa_cli_refuses_codes_of_another_kind(monkeypatch, tmp_path, capsys):
+    _patched(monkeypatch, repair_codes=[c for c in kinds()["hoodie"]["repair_codes"] if c != "zip"])
+    code, recorded, calls = _qa_cli(monkeypatch, tmp_path, ZIP, "zip")
+    assert code == 2 and recorded == [] and calls == []
+    assert capsys.readouterr().out.splitlines() == ["error: reason codes not used for this garment: ['zip']"]
+
+
+def test_qa_cli_refuses_unmet_codes(monkeypatch, tmp_path, capsys):
+    code, recorded, calls = _qa_cli(monkeypatch, tmp_path, ZIP, "rib_width", "shoulder_seam")
+    assert code == 2 and recorded == [] and calls == []
+    assert capsys.readouterr().out.splitlines() == ["error: reason codes not used for this garment: ['shoulder_seam']"]
+    code, recorded, calls = _qa_cli(monkeypatch, tmp_path, ZIP, "nope")
+    assert code == 2 and recorded == [] and calls == []
+    assert capsys.readouterr().out.splitlines() == ["error: unknown reason codes ['nope']"]
+
+
+def test_code_words_from_data():
+    from studio import library
+
+    assert library.code_words("drawcord_shape") == "the drawcords"
+    assert library.code_words("zz_new") == "zz new" and library.code_words(None) is None
+    assert library.change_label("drawcord_shape") == "Fix the drawcords"
+    assert not hasattr(library, "CODE_WORDS")
+    words = {c: r["words"] for c, r in _brand("repairs.json")["codes"].items()}
+    assert words == _snapshot()["code_words"]  # every code has its words, as library.CODE_WORDS had them
+
+
+def test_article_is_public():
+    assert garments.article("oversized") == "an" and garments.article("85mm") == "an"
+    assert garments.article("50mm") == "a" and garments.article("hoodie") == "a"
+    assert not hasattr(compiler, "_a") and not hasattr(logo, "_a")

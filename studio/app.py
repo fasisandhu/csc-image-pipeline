@@ -26,7 +26,7 @@ from starlette.datastructures import FormData, Headers, UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException, MultiPartParser, parse_options_header
 
-from pipeline import clients, designs, finish, ledger, qa
+from pipeline import clients, designs, finish, garments, ledger, qa
 from pipeline import compile as compiler
 from pipeline.artwork import MAX_UPLOAD_BYTES, TOO_BIG, ArtworkError
 from pipeline.clients import NAME_EMPTY, AlreadyConfirmed, UnknownLogo
@@ -711,10 +711,12 @@ def approve(job_id: int, body: NoteIn, user: str = Depends(current_user)):
 
 
 def _draft(note: str, user: str, job: dict) -> dict:
-    """The brain's draft of a rejection's rule; an empty one when it cannot answer (the person writes it)."""
+    """The brain's draft of a rejection's rule, in the words of the shot's garment kind; an empty one when it cannot
+    answer (the person writes it)."""
     try:
         about = f"{library.shot_words(job)} (style id {job['spec']['shot']['garment']['catalogue']})"
-        return draft_rule(note, get_brain(user, fast=True), user=user, about=about)
+        kind = garments.kind_for_spec(job["spec"])
+        return draft_rule(note, get_brain(user, fast=True), user=user, about=about, kind=kind)
     except (BrainError, ValueError, KeyError) as e:  # e.g. a user setting the brain cannot use
         log.warning("rule draft skipped: %s", type(e).__name__)
         return {"prompt_text": "", "applies_to": "all"}

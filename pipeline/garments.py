@@ -24,6 +24,12 @@ def is_missing(value) -> bool:
     return value is None or value == "" or (isinstance(value, str) and value.strip().upper().startswith("TODO"))
 
 
+def article(phrase: str) -> str:
+    """Indefinite article for a phrase: "an oversized", "an 85mm", "a 50mm"."""
+    w = phrase.strip().lower()
+    return "an" if w[:1] in "aeiou" or w.startswith(("8", "11", "18")) else "a"
+
+
 def kinds() -> dict[str, dict]:
     """The `kinds` object of brand/garment_kinds.json, in file order."""
     return json.loads(KINDS_PATH.read_text(encoding="utf-8"))["kinds"]
@@ -106,6 +112,21 @@ def checklist_tags(cat: dict, kind: dict) -> set[str]:
     style sold by GSM, else "fabric"."""
     weight = "gsm" if cat.get("gsm_options") else "fabric"
     return set(kind["checklist_tags"]) | set(cat.get("checklist_tags", [])) | {weight}
+
+
+def code_applies(code: str, rule: dict, cat: dict) -> bool:
+    """Whether a brand/repairs.json code (its `rule`) applies to a catalogue style: False when the rule `needs` a part
+    the style does not have confirmed. The part is the catalogue's construction key of that name, else its top-level
+    field (such as "shoulder"); a missing or TODO value, or a dict part (a zip) whose type is TODO, is unconfirmed.
+    A rule without `needs` applies to every style of the kinds that use the code."""
+    needs = rule.get("needs")
+    if not needs:
+        return True
+    con = cat.get("construction") or {}
+    value = con[needs] if needs in con else cat.get(needs)
+    if isinstance(value, dict):
+        value = value.get("type")
+    return not is_missing(value)
 
 
 def fill_words(text: str, kind: dict) -> str:

@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import ledger
+from . import garments, ledger
 from .colour import de2000, hex_to_rgb, lab_to_srgb, rgb_to_hex, robust_median_lab, srgb_to_lab
 from .compile import CLIENT_PROMPTS_DIR, PROMPTS_DIR, CompileError, compile_file, load_json, resolve_colour
 from .providers import ProviderError
@@ -276,7 +276,17 @@ def checklist(shot_id: str) -> list[str]:
     return compile_file(spec_path(shot_id)).qa
 
 
-def main() -> int:
+def codes_not_used(spec: dict, codes: list[str]) -> list[str]:
+    """The known reason codes among `codes` that this shot's garment does not use: not in its kind's repair_codes, or
+    needing a part its style does not have confirmed (garments.code_applies). Raises CompileError when the kind
+    cannot be told."""
+    rules = load_json("brand/repairs.json")["codes"]
+    cat = garments.load_catalogue(spec["shot"]["garment"]["catalogue"])
+    kind = garments.kind_of(cat)
+    return [c for c in codes if c not in kind["repair_codes"] or not garments.code_applies(c, rules[c], cat)]
+
+
+def main(argv: list[str] | None = None) -> int:
     from dotenv import load_dotenv
 
     load_dotenv(ROOT / ".env")
@@ -285,7 +295,7 @@ def main() -> int:
     ap.add_argument("--visual", choices=["pass"], help="Claude's visual checklist verdict")
     ap.add_argument("--fail", nargs="*", default=[], help="reason codes from brand/repairs.json")
     ap.add_argument("--note", default="")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     image = Path(args.image).resolve()
     entry = ledger.find(image)
@@ -293,6 +303,19 @@ def main() -> int:
         print("error: image not in out/log.jsonl with a shot_id")
         return 2
     spec = json.loads(spec_path(entry["shot_id"]).read_text(encoding="utf-8"))
+    # the given codes are checked before anything is measured, so a refused code spends nothing
+    unknown = [c for c in args.fail if c not in load_json("brand/repairs.json")["codes"]]
+    if unknown:
+        print(f"error: unknown reason codes {unknown}")
+        return 2
+    try:
+        unused = codes_not_used(spec, args.fail) if args.fail else []
+    except CompileError as e:  # no garment kind to judge the codes by: nothing was spent
+        print(f"error: {e}")
+        return 2
+    if unused:
+        print(f"error: reason codes not used for this garment: {unused}")
+        return 2
     on_model = bool(spec["shot"].get("model", {}).get("present"))
     target = resolve_colour(spec["shot"]["garment"]["colour"])["hex"]
 
@@ -319,10 +342,6 @@ def main() -> int:
         print("\nRecord with --visual pass or --fail <codes>.")
         return 0
 
-    unknown = [c for c in args.fail if c not in load_json("brand/repairs.json")["codes"]]
-    if unknown:
-        print(f"error: unknown reason codes {unknown}")
-        return 2
     codes = list(args.fail) + ([colour["code"]] if colour.get("code") else [])
     action, code = next_action(entry, codes)
     rel_image = rel(image)

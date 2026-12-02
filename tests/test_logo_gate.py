@@ -448,3 +448,38 @@ def test_verify_needs_a_design_record_and_spends_nothing(env, vision, monkeypatc
     with pytest.raises(SystemExit) as e:
         logo.main()
     assert str(e.value) == "error: no design record for nope.svg" and FakeVision.calls == 0
+
+
+# --- plan 5 Task 4 (F2): the composite CLI tells the kind before it writes; a missing spec says so ------------------
+def test_composite_cli_tells_the_kind_before_writing(env, monkeypatch):
+    from pipeline import garments
+
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setattr(logo, "placement_geometry", lambda image, placement: {
+        "centre": [200, 200], "torso_box": [60, 100, 340, 480], "occluders": []})
+    classic = env.shot({**PLAIN, "catalogue": "pullover-classic"}, size=(400, 500), colour=(30, 30, 30))
+
+    def no_kind(spec):  # the lookup the CLI's scale warning needs fails (composite itself scales without it)
+        raise garments.CompileError("catalogue 'pullover-classic': unknown garment kind 'zz'")
+    monkeypatch.setattr(garments, "kind_for_spec", no_kind)
+    monkeypatch.setattr(sys, "argv", ["pipeline.logo", "composite", str(classic.path), "--design", "oakmere-athletic",
+                                      "--placement", "centre chest", "--size-cm", "22", "--preset", "3d_puff"])
+    with pytest.raises(SystemExit, match="unknown garment kind 'zz'"):
+        logo.main()
+    out = classic.path.with_name(f"{classic.path.stem}_logo-oakmere-athletic.jpg")
+    env.made.append(out)
+    assert not out.exists() and not [r for r in env.rows if r.get("op") == "composite"]
+
+
+def test_composite_names_a_missing_spec(env):
+    art = "brand/designs/oakmere-athletic.svg"
+    s = env.shot(PLAIN, size=(400, 500))
+    nospec = env.derived(SimpleNamespace(sid="zz-test-no-spec", file=s.file, spec=None), "nospec", phase="final")
+    with pytest.raises(logo.LogoError) as e:
+        logo.composite(nospec.path, art, "centre chest", 22, "3d_puff")
+    assert str(e.value) == (f"{nospec.path.name}: the spec of its shot zz-test-no-spec is missing or unreadable, so "
+                            "its garment kind can't be told")
+    assert "no logged shot" not in str(e.value)
+    unlogged = env.image("zz-test-unlogged-f2", size=(400, 500))
+    with pytest.raises(logo.LogoError, match="no logged shot"):
+        logo.composite(unlogged, art, "centre chest", 22, "3d_puff")

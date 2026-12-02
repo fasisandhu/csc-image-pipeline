@@ -22,7 +22,7 @@ from typing import Callable
 from PIL import Image
 
 from pipeline import compile as compiler
-from pipeline import designs, finish, ledger, logo, qa, repair
+from pipeline import designs, finish, garments, ledger, logo, qa, repair
 from pipeline.compile import ROOT, CompileError, compile_spec, load_json, resolve_colour
 from pipeline.providers.gemini import model_label
 from pipeline.specs import colour_id, load_recipes
@@ -38,15 +38,6 @@ ACTIONABLE = ("ready", "needs_person")  # where a person's verdict or change req
 FINALS_DIR = ROOT / "out" / "finals"
 FRONT = "packshot-front"
 
-# Plain words for the reason codes in brand/repairs.json: "Fixed: the drawcords", "Fix the drawcords".
-CODE_WORDS = {
-    "drawcord_shape": "the drawcords", "drawcord_count": "the number of drawcords", "rib_width": "the cuffs and hem",
-    "shoulder_seam": "the shoulder seams", "pocket_shape": "the pocket", "hood_shape": "the hood", "zip": "the zip",
-    "hands": "the hands", "unintended_text": "stray text", "logo_text": "the logo text",
-    "logo_shape": "the logo shape", "logo_colour": "the logo colours", "logo_size": "the logo size",
-    "drape_too_thin": "the fabric weight", "face": "the face", "framing": "the framing",
-    "colour_wrong": "the colour", "colour_drift": "the colour shade",
-}
 CHANGE_LABELS = {"unintended_text": "Remove stray text"}
 # A logo measurement verify could not make (its decoration's `unmeasured`), in plain words.
 UNMEASURED_WORDS = {"size": "size", "ink": "colours"}
@@ -89,7 +80,12 @@ def served(path: str | None) -> str | None:
 
 
 def code_words(code: str | None) -> str | None:
-    return None if not code else CODE_WORDS.get(code, code.replace("_", " "))
+    """A reason code in plain words ("Fixed: the zip", "Fix the zip"): its brand/repairs.json `words`, else the code
+    with spaces for underscores."""
+    if not code:
+        return None
+    words = (load_json("brand/repairs.json")["codes"].get(code) or {}).get("words")
+    return words if isinstance(words, str) and words else code.replace("_", " ")
 
 
 def change_label(code: str) -> str:
@@ -131,24 +127,28 @@ def limits_left(entry: dict | None, shot_id: str | None) -> dict:
 
 
 def change_codes(spec: dict) -> list[str]:
-    """The repair codes a person may ask for on this shot: logo codes only for a design the model renders, hands only
-    with a model, the zip only on a zip style."""
+    """The repair codes a person may ask for on this shot, in its garment kind's repair_codes order: the kind's codes
+    fixed by a repair edit, logo codes only for a design the model renders, hands only with a model, and only codes
+    whose `needs` the style has confirmed (garments.code_applies: the zip only on a zip style). Empty when the style
+    or its kind cannot be told."""
     shot = spec.get("shot") or {}
     rendered = any(d.get("render_mode") == "generate_and_verify" for d in shot.get("decoration") or [])
     model = bool((shot.get("model") or {}).get("present"))
     try:
-        cat = load_json(f"catalogue/{(shot.get('garment') or {}).get('catalogue')}.json")
-        has_zip = bool(cat["construction"].get("zip"))
-    except (OSError, KeyError, ValueError):
-        has_zip = False
+        cat = garments.load_catalogue((shot.get("garment") or {}).get("catalogue"))
+        kind = garments.kind_of(cat)
+    except (OSError, ValueError):  # garments.CompileError is a ValueError
+        return []
+    rules = load_json("brand/repairs.json")["codes"]
     codes = []
-    for code, rule in load_json("brand/repairs.json")["codes"].items():
-        if rule.get("fix") != "repair":
+    for code in kind["repair_codes"]:
+        rule = rules.get(code)
+        if not rule or rule.get("fix") != "repair":
             continue
-        if (code.startswith("logo_") and not rendered) or (code == "hands" and not model) or \
-                (code == "zip" and not has_zip):
+        if (code.startswith("logo_") and not rendered) or (code == "hands" and not model):
             continue
-        codes.append(code)
+        if garments.code_applies(code, rule, cat):
+            codes.append(code)
     return codes
 
 
@@ -513,10 +513,10 @@ def facets(items: list[dict]) -> dict:
 
 # --- prompt rules --------------------------------------------------------------------------------
 def scope_options() -> list[dict]:
-    out = []
-    for s in rule_scopes():
-        out.append({"value": s, "label": SCOPE_LABELS.get(s) or style_label(s)})
-    return out
+    """rule_scopes() with plain labels: the image scopes', a garment kind's own label, else the style's name."""
+    kinds = garments.kinds()
+    return [{"value": s, "label": SCOPE_LABELS.get(s) or (kinds[s]["label"] if s in kinds else style_label(s))}
+            for s in rule_scopes()]
 
 
 def public_rule(index: int, rule: dict) -> dict:

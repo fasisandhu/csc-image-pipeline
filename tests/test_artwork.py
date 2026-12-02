@@ -421,8 +421,11 @@ def test_svg_that_crashes_the_renderer_is_refused(tmp_path):
 
 
 def test_a_renderer_crash_is_a_plain_refusal(tmp_path, monkeypatch):
-    """Whatever kills the render child (a stack overflow, a signal), the parent survives and says BAD_SVG."""
-    monkeypatch.setattr(artwork, "_RENDER_CHILD", "import os\nsys.stdin.buffer.read()\nos.abort()\n")
+    """Whatever kills the render child (a stack overflow, a signal), the parent survives and says BAD_SVG.
+    SIGKILL, not os.abort(): an abort makes macOS show a "Python quit unexpectedly" dialog on every run. Windows
+    has no SIGKILL, so the child still aborts there."""
+    monkeypatch.setattr(artwork, "_RENDER_CHILD", "import os, signal\nsys.stdin.buffer.read()\n"
+                        "os.kill(os.getpid(), signal.SIGKILL) if hasattr(signal, 'SIGKILL') else os.abort()\n")
     svg = tmp_path / "dot.svg"
     svg.write_text(f'<svg xmlns="{SVG_NS}" width="10" height="10"><circle cx="5" cy="5" r="3"/></svg>', encoding="utf-8")
     refused(BAD_SVG, rasterize_svg, svg)

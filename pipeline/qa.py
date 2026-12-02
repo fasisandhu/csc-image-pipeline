@@ -80,14 +80,12 @@ def packshot_mask(rgb: np.ndarray, threshold: float = 12.0) -> np.ndarray:
     return cv2.resize(mask, (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_NEAREST)
 
 
-def not_background(rgb: np.ndarray, threshold: float = 10.0) -> np.ndarray:
-    """Pixels that differ from the plain studio background sampled at the image border."""
+def backdrop_distance(rgb: np.ndarray) -> np.ndarray:
+    """ΔE76 of every 4th pixel (quarter resolution) from the plain studio backdrop, sampled at the image border."""
     lab = srgb_to_lab(rgb[::4, ::4])
     border = np.concatenate([lab[:6].reshape(-1, 3), lab[-6:].reshape(-1, 3),
                              lab[:, :6].reshape(-1, 3), lab[:, -6:].reshape(-1, 3)])
-    diff = np.linalg.norm(lab - np.median(border, axis=0), axis=-1)
-    small = np.where(diff > threshold, 255, 0).astype(np.uint8)
-    return cv2.resize(small, (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_NEAREST)
+    return np.linalg.norm(lab - np.median(border, axis=0), axis=-1)
 
 
 def polygon_mask(shape: tuple[int, int], polygons: list[list[list[int]]]) -> np.ndarray:
@@ -101,17 +99,29 @@ def polygon_mask(shape: tuple[int, int], polygons: list[list[list[int]]]) -> np.
     return mask
 
 
-OUTLINE_EDGE = 0.03  # share of the image's shorter side: how far a vision outline may overshoot onto the backdrop
+BACKDROP_DE = 10.0  # ΔE76 from the backdrop under which a pixel is backdrop, for a garment well away from its colour
+OUTLINE_EDGE = 0.03  # share of the image's shorter side kept clear of the outline's edge when reading the garment
 
 
 def trim_outline(parts: np.ndarray, rgb: np.ndarray) -> np.ndarray:
-    """The vision outline, with the background test trimming only its outer band, where the outline overshoots onto
-    the backdrop. Deeper inside, the outline wins: a light garment (cream, white) sits within the background test's
-    threshold of a light studio backdrop, and testing its inside would punch holes in it."""
+    """The vision outline minus the backdrop it overshoots onto or encloses. A pixel is backdrop when it sits closer to
+    the backdrop than halfway to the garment's median colour (read away from the outline's edge), and never when it is
+    BACKDROP_DE or more from it. So a dark garment is trimmed at BACKDROP_DE, and a light one (cream, white), whose
+    whole body can sit within BACKDROP_DE of a light studio backdrop, keeps its inside."""
+    dist = backdrop_distance(rgb)
     k = max(1, int(min(parts.shape) * OUTLINE_EDGE))
-    core = cv2.erode(parts, np.ones((2 * k + 1, 2 * k + 1), np.uint8))  # the band is k pixels deep
-    mask = np.maximum(core, cv2.bitwise_and(parts, not_background(rgb)))
-    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+    core = cv2.erode(parts, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1)))[::4, ::4] > 0
+    garment = core if core.any() else parts[::4, ::4] > 0
+    threshold = min(BACKDROP_DE, float(np.median(dist[garment])) / 2) if garment.any() else BACKDROP_DE
+    keep = cv2.resize(np.where(dist > threshold, 255, 0).astype(np.uint8), (parts.shape[1], parts.shape[0]),
+                      interpolation=cv2.INTER_NEAREST)
+    return cv2.morphologyEx(cv2.bitwise_and(parts, keep), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+
+
+def mask_cache(image: str | Path) -> Path:
+    """Where an image's vision outline is cached: the polygons, the paid part, so a re-check is free and the mask is
+    always cut by the current trim_outline."""
+    return MASK_CACHE / f"{Path(image).stem}.json"
 
 
 def segment_target(kind: dict, on_model: bool) -> str:
@@ -124,14 +134,15 @@ def segment_target(kind: dict, on_model: bool) -> str:
 
 
 def garment_mask(image: str | Path, on_model: bool) -> tuple[np.ndarray, str]:
-    """Binary garment mask (uint8 0/255) from Gemini vision segmentation, cached per image so
+    """Binary garment mask (uint8 0/255) from Gemini vision segmentation, its outline cached per image so
     re-checks are free. Packshots fall back to free background subtraction if the budget blocks it.
     An uncached image must be a logged render: its shot's garment kind names the parts to outline."""
     image = Path(image)
     rgb = load_rgb(image)
-    cached = MASK_CACHE / f"{image.stem}.png"
+    cached = mask_cache(image)
     if cached.exists():
-        return np.asarray(Image.open(cached).convert("L")), "vision (cached)"
+        polygons = json.loads(cached.read_text(encoding="utf-8"))["polygons"]
+        return trim_outline(polygon_mask(rgb.shape[:2], polygons), rgb), "vision (cached)"
     from .garments import kind_for_image
     from .providers.vision import GeminiVision
 
@@ -148,11 +159,10 @@ def garment_mask(image: str | Path, on_model: bool) -> tuple[np.ndarray, str]:
         if on_model:
             raise
         return packshot_mask(rgb), "background (budget fallback)"
-    parts = polygon_mask(rgb.shape[:2], [i["polygon"] for i in res.data if i.get("polygon")])
-    mask = trim_outline(parts, rgb)
+    polygons = [[[int(x), int(y)] for x, y in i["polygon"]] for i in res.data if i.get("polygon")]
     MASK_CACHE.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(mask).save(cached)
-    return mask, "vision"
+    cached.write_text(json.dumps({"polygons": polygons}), encoding="utf-8")
+    return trim_outline(polygon_mask(rgb.shape[:2], polygons), rgb), "vision"
 
 
 def inner(mask: np.ndarray, frac: float = 0.012) -> np.ndarray:

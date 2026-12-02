@@ -237,7 +237,7 @@ def test_cached_mask_needs_no_ledger(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ledger, "find", boom)
     monkeypatch.setattr(qa, "MASK_CACHE", tmp_path)
-    Image.new("L", (4, 4), 255).save(tmp_path / "zz-test-cached.png")
+    (tmp_path / "zz-test-cached.json").write_text('{"polygons": [[[0, 0], [3, 0], [3, 3], [0, 3]]]}')
     image = tmp_path / "img" / "zz-test-cached.png"
     image.parent.mkdir()
     Image.new("RGB", (4, 4)).save(image)

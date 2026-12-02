@@ -25,7 +25,7 @@ from . import compile as compiler
 from . import garments, ledger, logo
 from .colour import hex_to_rgb, lab_to_srgb, srgb_to_lab
 from .compile import load_json, resolve_colour
-from .qa import MASK_CACHE, colour_check, garment_mask, load_rgb, measure, rel, spec_path
+from .qa import colour_check, garment_mask, load_rgb, mask_cache, measure, rel, spec_path
 
 ROOT = ledger.ROOT
 WEBP_WIDTHS = (1600, 800, 400)
@@ -73,9 +73,9 @@ def _derived(image: Path, suffix: str, rgb: np.ndarray, entry: dict, op: str, ex
     limits count against it, never against its source's root."""
     out = image.with_name(f"{image.stem}_{suffix}.jpg")
     Image.fromarray(rgb.astype(np.uint8)).save(out, quality=95)
-    src_mask = MASK_CACHE / f"{image.stem}.png"
-    if src_mask.exists():  # geometry is unchanged, so the mask carries over
-        shutil.copy(src_mask, MASK_CACHE / f"{out.stem}.png")
+    src_mask = mask_cache(image)
+    if src_mask.exists():  # geometry is unchanged, so the garment outline carries over
+        shutil.copy(src_mask, mask_cache(out))
     keep = {k: entry[k] for k in ("shot_id", "tier", "requested_tier", "model", "size", "aspect", "prompt", "refs") if k in entry}
     root = rel(out) if own_root else entry.get("root") or entry.get("file")
     ledger.record({**keep, "provider": "local", "phase": "finish", "op": op, "status": "ok",

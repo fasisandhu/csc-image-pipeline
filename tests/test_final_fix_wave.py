@@ -121,6 +121,8 @@ def test_qa_and_repair_skill_names_the_kind_codes():
     skill = (Path(__file__).resolve().parents[1] / "plugins/csc-studio/skills/qa-and-repair/SKILL.md").read_text()
     assert "Codes are the keys of `codes` in `brand/repairs.json`" not in skill
     assert "the codes `pipeline.qa` accepts for the shot's garment kind" in skill
+    assert "| `person (<code>)` |" in skill  # the qa CLI's "next: person (logo_text)" (P2)
+    assert "collar, closure and trims on a jacket" not in skill  # a jacket's closure may be unconfirmed (D2)
 
 
 # --- R4: one bad catalogue file never breaks the builder for every style ------------------------------------------

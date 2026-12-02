@@ -12,7 +12,7 @@ Run from the workspace root with the project venv's Python (`PY=.venv/Scripts/py
 ## Loop
 
 1. `$PY -m pipeline.qa <image>` prints the colour result (ΔE2000 vs the spec hex) and the shot's checklist. Nothing is recorded yet.
-2. **Look at the image yourself**, at full size plus close crops of the garment's own parts (drawcords and pocket on a hoodie; collar and cuffs on a tee; collar, closure and trims on a jacket), the hands, the face and any logo. Tick each checklist line honestly.
+2. **Look at the image yourself**, at full size plus close crops of the garment's own parts that its checklist names (such as drawcords and pocket on a hoodie, the collar on a tee, the trims on a jacket or the mesh on a basketball jersey), the hands, the face and any logo. Tick each checklist line honestly.
 3. Record the verdict:
    - all lines pass: `$PY -m pipeline.qa <image> --visual pass`
    - any line fails: `$PY -m pipeline.qa <image> --fail <code> [<code> ...] --note "<what you saw>"`
@@ -26,7 +26,7 @@ Run from the workspace root with the project venv's Python (`PY=.venv/Scripts/py
 | `finish colour_drift` | `$PY -m pipeline.finish colour <image>`, then QA the `_cc` file |
 | `repair <code>` | `$PY -m pipeline.repair <image> --reason <code>`, then QA the new file. For `repair logo_size` as the only fault on a logo that can be composited, use verify-logos to composite instead |
 | `composite <code>` | logo failed after one repair: use verify-logos to composite |
-| `person <code>` | logo failed after one repair, and its technique (sublimation) is never placed from a file: stop; show the user; they decide |
+| `person (<code>)` | logo failed after one repair, and its technique (sublimation) is never placed from a file: stop; show the user; they decide |
 | `regenerate` | new final with `pipeline.generate` (generate-shots) |
 | `flag` | stop; show the user the shot's history; they decide |
 

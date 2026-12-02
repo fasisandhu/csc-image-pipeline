@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import compile as compiler
-from . import ledger, logo
+from . import garments, ledger, logo
 from .colour import hex_to_rgb, lab_to_srgb, srgb_to_lab
 from .compile import load_json, resolve_colour
 from .qa import MASK_CACHE, colour_check, garment_mask, load_rgb, measure, rel, spec_path
@@ -177,9 +177,10 @@ def contact_sheet(images: list[Path]) -> Path:
 def alt_text(spec: dict) -> str:
     shot = spec["shot"]
     g = shot["garment"]
-    cat = load_json(Path("catalogue") / f"{g['catalogue']}.json")
+    cat = garments.load_catalogue(g["catalogue"])
+    weight = garments.kind_of(cat)["alt_weight"]["gsm"].format(gsm=g["gsm"])
     colour = resolve_colour(g["colour"])["name"]
-    parts = [f"{colour} {cat['style_name'].lower()} in {g['gsm']} GSM heavyweight fleece"]
+    parts = [f"{colour} {cat['style_name'].lower()} in {weight}"]
     for d in shot.get("decoration", []):
         parts.append(f"with {d['type']} on the {d['placement']}")
     if shot.get("model", {}).get("present"):

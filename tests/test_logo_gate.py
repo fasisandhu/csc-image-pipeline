@@ -281,6 +281,37 @@ def test_studio_composite_onto_the_anchor_still_clears(env, monkeypatch):
     assert logo.gate(ROOT / out.output, s.spec) is None
 
 
+def test_composite_scales_from_the_kind(env, monkeypatch, capsys):
+    """composite scales by the image's own style: a catalogue chest width, else the kind's assumed width. The ledger
+    fields keep their names, and the CLI warns, in the kind's words, only when the width was assumed."""
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setattr(logo, "placement_geometry", lambda image, placement: {
+        "centre": [200, 200], "torso_box": [60, 100, 340, 480], "occluders": []})
+    art = "brand/designs/oakmere-athletic.svg"
+    oversized = env.shot(PLAIN, size=(400, 500), colour=(30, 30, 30))
+    classic = env.shot({**PLAIN, "catalogue": "pullover-classic"}, size=(400, 500), colour=(30, 30, 30))
+    _, info = logo.composite(oversized.path, art, "centre chest", 22, "3d_puff")
+    assert (info["chest_cm"], info["chest_cm_assumed"], info["px_per_cm"]) == (60.0, False, 4.67)
+    assert type(info["chest_cm"]) is float
+    _, info = logo.composite(classic.path, art, "centre chest", 22, "3d_puff")
+    assert (info["chest_cm"], info["chest_cm_assumed"]) == (60.0, True) and type(info["chest_cm"]) is float
+    assert list(info) == ["artwork", "placement", "size_cm", "preset", "px_per_cm", "chest_cm", "chest_cm_assumed",
+                          "centre", "torso_box", "occluders"]
+
+    for shot, warned in ((oversized, False), (classic, True)):
+        monkeypatch.setattr(sys, "argv", ["pipeline.logo", "composite", str(shot.path), "--design", "oakmere-athletic",
+                                          "--placement", "centre chest", "--size-cm", "22", "--preset", "3d_puff"])
+        assert logo.main() == 0
+        out = capsys.readouterr().out.splitlines()
+        env.made.append(ROOT / env.rows[-1]["file"])
+        warning = "warn  chest width not in catalogue; assumed 60.0 cm for scale"
+        assert (warning in out) is warned, out
+
+    unlogged = env.image("zz-test-unlogged", size=(400, 500))  # no ledger entry: no garment kind to scale by
+    with pytest.raises(logo.LogoError, match="no logged shot"):
+        logo.composite(unlogged, art, "centre chest", 22, "3d_puff")
+
+
 def test_cli_composite_refuses_before_any_work(env, monkeypatch):
     """`python -m pipeline.logo composite` checks the gate's composite rule first: no vision call, nothing logged."""
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)

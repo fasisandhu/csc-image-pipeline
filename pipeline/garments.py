@@ -82,6 +82,25 @@ def construction_parts(cat: dict, kind: dict) -> list[str]:
     return parts
 
 
+def construction_fill(cat: dict, kind: dict) -> dict[str, str]:
+    """Each confirmed string construction part, by its catalogue key, for repair templates ({collar}, {trims},
+    {cuffs}): the kind's construction_keys first, then any other part. A missing or TODO part, or a dict part (a zip),
+    is left out, so a template that names it fails loudly instead of rendering a TODO."""
+    con = cat.get("construction") or {}
+    keys = [k for k in kind.get("construction_keys", []) if k in con] + [k for k in con if not k.startswith("_")]
+    return {k: con[k] for k in dict.fromkeys(keys) if isinstance(con[k], str) and not is_missing(con[k])}
+
+
+def logo_scale(cat: dict, kind: dict) -> tuple[float, bool]:
+    """(cm, assumed): the width a logo is scaled against. The catalogue's size-M measure named by the kind's
+    logo.scale_measure when it is a positive number, else the kind's logo.assumed_cm (assumed True)."""
+    logo = kind["logo"]
+    value = ((cat.get("measurements_cm") or {}).get("M") or {}).get(logo["scale_measure"])
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return float(value), False
+    return float(logo["assumed_cm"]), True
+
+
 def checklist_tags(cat: dict, kind: dict) -> set[str]:
     """The brand/qa_checklist.json "when" tags a style supplies: its kind's, its catalogue's own, and "gsm" for a
     style sold by GSM, else "fabric"."""

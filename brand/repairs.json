@@ -52,7 +52,7 @@
     },
     "logo_size": {
       "fix": "repair",
-      "instruction": "the size of the logo at the {placement}: scale it to about {size_cm} cm wide, which is about {torso_share}% of the chest width, keeping its design, position and {technique} finish"
+      "instruction": "the size of the logo at the {placement}: scale it to about {size_cm} cm wide, which is about {torso_share}% of the {scale_words}, keeping its design, position and {technique} finish"
     },
     "drape_too_thin": {
       "fix": "regenerate"

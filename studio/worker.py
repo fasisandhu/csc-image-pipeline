@@ -51,6 +51,7 @@ from typing import Callable
 from pipeline import finish, generate, ledger, logo, qa, repair, router
 from pipeline.compile import ROOT, Compiled, compile_spec, load_json
 from pipeline.designs import is_raster
+from pipeline.garments import kind_for_spec
 from pipeline.specs import colour_id, load_recipes
 
 from . import db, review
@@ -73,7 +74,6 @@ DECIDED = "already decided by a person; not run"
 NEEDS_VECTOR = ("This client logo is raster artwork (a PNG or JPG, or a file with a picture inside), so it cannot "
                 "be placed from the file. Ask the client for a vector file (SVG or PDF).")
 FINALS_DIR = ROOT / "out" / "finals"
-FRONT_PLACEMENTS = ("left chest", "centre chest")  # what the front reference packshot can carry
 log = logging.getLogger("studio.worker")
 
 
@@ -135,12 +135,15 @@ def anchor_source(spec: dict) -> Path | None:
 
 def front_packshot(spec: dict) -> bool:
     """Whether the real logo may go onto the front reference packshot for this shot: a packshot (no model) seen
-    from the front packshot's camera angle, every rendered design on the chest."""
+    from the front packshot's camera angle, every rendered design on a placement the garment kind's front packshot
+    can carry (logo.front_placements). The kind is read only once the rest holds."""
     shot = spec["shot"]
     front = load_recipes()["recipes"]["packshot-front"]["camera"]["angle"]
     decos = [d for d in shot.get("decoration", []) if d.get("render_mode") == "generate_and_verify"]
-    return (not (shot.get("model") or {}).get("present") and (shot.get("camera") or {}).get("angle") == front
-            and bool(decos) and all(d["placement"] in FRONT_PLACEMENTS for d in decos))
+    if (shot.get("model") or {}).get("present") or (shot.get("camera") or {}).get("angle") != front or not decos:
+        return False
+    placements = kind_for_spec(spec)["logo"]["front_placements"]
+    return all(d["placement"] in placements for d in decos)
 
 
 def _repair_codes(codes: list[str]) -> set[str]:

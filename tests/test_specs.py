@@ -191,10 +191,9 @@ def test_shot_id_collisions():
     assert build_spec({**BASE, "colour": t1})["shot"]["shot_id"] != build_spec({**BASE, "colour": t2})["shot"]["shot_id"]
 
 
-def test_on_model_takes_scene_and_recipe_pose():
+def test_on_model_takes_scene_and_kind_pose():
     answers = {**BASE, "recipe": "on-model-front", "cast": "Maya", "scene": "warm-studio"}
-    data = load_recipes()
-    scene, recipe = data["scenes"]["warm-studio"], data["recipes"]["on-model-front"]
+    scene = load_recipes()["scenes"]["warm-studio"]
     spec = build_spec(answers)
     assert spec["shot"]["background"] == scene["background"]
     assert spec["shot"]["lighting"] == scene["lighting"]

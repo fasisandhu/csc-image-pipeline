@@ -21,7 +21,7 @@ from PIL import Image
 
 from . import ledger
 from .colour import de2000, hex_to_rgb, lab_to_srgb, rgb_to_hex, robust_median_lab, srgb_to_lab
-from .compile import CLIENT_PROMPTS_DIR, PROMPTS_DIR, compile_file, load_json, resolve_colour
+from .compile import CLIENT_PROMPTS_DIR, PROMPTS_DIR, CompileError, compile_file, load_json, resolve_colour
 from .providers import ProviderError
 
 ROOT = ledger.ROOT
@@ -301,6 +301,9 @@ def main() -> int:
     except (ProviderError, ledger.BudgetError) as e:
         print(f"error: {e}")
         return 1
+    except CompileError as e:  # no garment kind to outline (e.g. its catalogue entry is gone): nothing was spent
+        print(f"error: {e}")
+        return 2
     print(f"colour  {colour['result']}  dE2000 {colour.get('de2000')}  measured {colour.get('measured_hex')} "
           f"vs {target}  (dL {colour.get('dL')}, da {colour.get('da')}, db {colour.get('db')}; mask: {colour['mask_source']})")
     try:

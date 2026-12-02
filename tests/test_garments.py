@@ -59,11 +59,9 @@ def test_kind_schema():
 
 
 def test_hoodie_kind_equals_todays_code():
-    # The values Task 2 moved out of the code (reference roles, segmentation target, negatives, creases, fabric
-    # fallback, construction order and the recipe parts), pinned as literals. Task 3 turns the assumed_cm and
-    # front_placements assertions into literals when their constants leave the code. The snapshot keeps the strings.
-    from studio import worker
-
+    # The values Tasks 2 and 3 moved out of the code (reference roles, segmentation target, negatives, creases, fabric
+    # fallback, construction order, the recipe parts, the assumed chest width and the front placements), pinned as
+    # literals. The snapshot keeps the strings.
     hoodie = kinds()["hoodie"]
     assert hoodie["ref_roles"] == {
         "anchor": "the exact garment; match colour, rib width and hood shape",
@@ -84,8 +82,8 @@ def test_hoodie_kind_equals_todays_code():
     assert hoodie["noun"] == "hoodie"
     assert hoodie["construction_keys"] == ["zip", "hood", "drawcords", "pockets", "cuffs_hem", "seams"]
     assert hoodie["checklist_tags"] == ["hoodie"]
-    assert hoodie["logo"]["assumed_cm"] == logo.ASSUMED_CHEST_WIDTH_CM
-    assert hoodie["logo"]["front_placements"] == list(worker.FRONT_PLACEMENTS)
+    assert hoodie["logo"]["assumed_cm"] == 60
+    assert hoodie["logo"]["front_placements"] == ["left chest", "centre chest"]
     assert hoodie["recipes"] == {
         "packshot-front": {"must_show": ["both drawcords with metal aglets", "the pocket openings",
                                          "rib cuffs and hem"]},
@@ -238,3 +236,99 @@ def test_cached_mask_needs_no_ledger(monkeypatch, tmp_path):
     image.parent.mkdir()
     Image.new("RGB", (4, 4)).save(image)
     assert qa.garment_mask(image, True)[1] == "vision (cached)"
+
+
+# --- Task 3: logo, repair, finish and worker read the kind ---------------------------------------------------------
+CLASSIC_LOGO = {"catalogue": "pullover-classic", "colour": "washed-black", "gsm": 450, "recipe": "packshot-front",
+                "decoration": "design", "design": "oakmere-athletic", "technique": "3D puff embroidery",
+                "placement": "left chest", "size_cm": 9}
+
+
+class _GeometryVision:
+    """Records the geometry prompt; spends nothing."""
+    name, model, prompts = "gemini", "fake-vision", []
+
+    def estimate(self) -> dict:
+        return {"cost_usd": 0.0}
+
+    def _ask(self, image, prompt):
+        _GeometryVision.prompts.append(prompt)
+        return {"centre": [500, 400], "torso_box": [300, 250, 800, 750], "occluders": []}, 0.0, {}, (100, 100)
+
+
+def test_logo_prompts_read_the_kind(monkeypatch, tmp_path):
+    from pipeline import ledger
+    import pipeline.providers.vision as vision_mod
+
+    kind = _patched(monkeypatch, noun="zzgarment")
+    kind["logo"].update(panel="zz panel", occluders="zz things")
+    deco = {"type": "screen print", "placement": "left chest"}
+    assert logo.locate_target(kind, deco).endswith("of the zzgarment")
+    assert logo.locate_target(kind, deco) == "the screen print logo or graphic on the left chest of the zzgarment"
+    prompt = logo.geometry_prompt(kind, "left chest")
+    assert prompt.startswith("This is a zzgarment.")
+    assert "zz panel" in prompt and "such as zz things" in prompt
+    assert "the centre of the left chest print area" in prompt
+    assert logo.geometry_prompt({**kind, "noun": "overshirt"}, "left chest").startswith("This is an overshirt.")
+
+    # placement_geometry keeps its (image, placement) signature and finds the kind from the logged shot
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps(build_spec(OVERSIZED)), encoding="utf-8")
+    monkeypatch.setattr(qa, "spec_path", lambda shot_id: spec)
+    monkeypatch.setattr(ledger, "find", lambda image: {"shot_id": "zz-test-shot", "file": "out/finals/x.png"})
+    monkeypatch.setattr(ledger, "logged_call", lambda base, estimate, fn: fn())
+    monkeypatch.setattr(ledger, "record", lambda entry: entry)
+    monkeypatch.setattr(vision_mod, "GeminiVision", _GeometryVision)
+    _GeometryVision.prompts = []
+    logo.placement_geometry(tmp_path / "zz-test-geo.png", "centre chest")
+    assert _GeometryVision.prompts == [logo.geometry_prompt(kind, "centre chest")]
+
+    # an unlogged image has no kind: refused before the vision call
+    monkeypatch.setattr(ledger, "find", lambda image: None)
+    with pytest.raises(CompileError, match="no logged shot"):
+        logo.placement_geometry(tmp_path / "zz-test-geo.png", "centre chest")
+    assert len(_GeometryVision.prompts) == 1
+
+
+def test_logo_scale_reads_the_kind(monkeypatch):
+    from pipeline.repair import repair_prompt
+
+    hoodie = kinds()["hoodie"]
+    oversized, classic = load_catalogue("pullover-oversized"), load_catalogue("pullover-classic")
+    assert garments.logo_scale(oversized, hoodie) == (60.0, False)  # the catalogue's chest width
+    assert garments.logo_scale(classic, hoodie) == (60.0, True)  # TODO in the catalogue: the kind's assumed width
+    assert all(type(garments.logo_scale(cat, hoodie)[0]) is float for cat in (oversized, classic))
+    prompt, _ = repair_prompt("logo_size", build_spec(CLASSIC_LOGO))
+    assert "about 9 cm wide, which is about 15% of the chest width," in prompt
+
+    kind = _patched(monkeypatch)
+    kind["logo"].update(assumed_cm=55, scale_words="zz width")
+    assert garments.logo_scale(classic, kind) == (55.0, True)
+    assert type(garments.logo_scale(classic, kind)[0]) is float
+    prompt, _ = repair_prompt("logo_size", build_spec(CLASSIC_LOGO))
+    assert "about 16% of the zz width," in prompt  # 9 / 55
+    kind["logo"]["scale_measure"] = "zz_measure"  # a measure the catalogue does not have: assumed
+    assert garments.logo_scale(oversized, kind) == (55.0, True)
+
+
+def test_construction_fill():
+    kind = {"construction_keys": ["zip", "collar", "trims"]}
+    cat = {"construction": {"zip": {"type": "metal zip"}, "collar": "rib collar", "trims": "TODO: confirm",
+                            "cuffs": "rib cuffs", "pockets": None}}
+    assert garments.construction_fill(cat, kind) == {"collar": "rib collar", "cuffs": "rib cuffs"}
+    assert garments.construction_fill({}, kind) == {}
+
+
+def test_alt_text_and_front_placements_read_the_kind(monkeypatch):
+    from pipeline import finish
+    from studio import worker
+
+    packshot = build_spec({**OVERSIZED, "decoration": "design", "design": "oakmere-athletic",
+                           "technique": "3D puff embroidery", "placement": "centre chest", "size_cm": 22})
+    assert worker.front_packshot(packshot) is True
+    kind = _patched(monkeypatch)
+    kind["alt_weight"]["gsm"] = "{gsm} zz"
+    assert finish.alt_text(build_spec(OVERSIZED)) == "Washed Black oversized pullover hoodie in 450 zz"
+    kind["logo"]["front_placements"] = ["left chest"]
+    assert worker.front_packshot(packshot) is False
+    assert not hasattr(worker, "FRONT_PLACEMENTS") and not hasattr(logo, "ASSUMED_CHEST_WIDTH_CM")

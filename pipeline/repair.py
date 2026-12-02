@@ -1,6 +1,6 @@
 """One-change repair edits, within the CLAUDE.md limits (two repairs per render, then regenerate).
 
-    python -m pipeline.repair <image> --reason drawcord_shape
+    python -m pipeline.repair <image> --reason rib_width
 """
 from __future__ import annotations
 
@@ -8,11 +8,10 @@ import argparse
 import json
 from pathlib import Path
 
-from . import ledger
+from . import garments, ledger
 from .compile import load_json
 from .designs import design_for, ref_png
 from .generate import run
-from .logo import ASSUMED_CHEST_WIDTH_CM
 from .providers import GenerateResult, ProviderError
 from .qa import rel, spec_path
 
@@ -37,8 +36,11 @@ def repair_prompt(code: str, spec: dict) -> tuple[str, list[str]]:
     if rule["fix"] != "repair":
         raise SystemExit(f"error: {code} is fixed by {rule['fix']}, not a repair edit")
     shot = spec["shot"]
-    cat = load_json(Path("catalogue") / f"{shot['garment']['catalogue']}.json")
-    fill = {"shoulder": cat.get("shoulder", "")}
+    cat = garments.load_catalogue(shot["garment"]["catalogue"])
+    kind = garments.kind_of(cat)
+    # construction parts first, so a named field (shoulder, placement, technique, ...) always wins a clash
+    fill = {**garments.construction_fill(cat, kind), "shoulder": cat.get("shoulder", ""),
+            "scale_words": kind["logo"]["scale_words"]}
     refs: list[str] = []
     template, decorated = rule["instruction"], False
     deco = next((d for d in shot.get("decoration", []) if d.get("render_mode") == "generate_and_verify"), None)
@@ -50,9 +52,8 @@ def repair_prompt(code: str, spec: dict) -> tuple[str, list[str]]:
     if code.startswith("logo_"):
         if deco is None:
             raise SystemExit(f"error: {code} needs a decoration the model renders; this shot has none")
-        chest = cat.get("measurements_cm", {}).get("M", {}).get("chest_width")
-        chest = float(chest) if isinstance(chest, (int, float)) else ASSUMED_CHEST_WIDTH_CM
-        fill.update(size_cm=deco["size_cm"], torso_share=round(100 * deco["size_cm"] / chest))
+        scale_cm, _ = garments.logo_scale(cat, kind)
+        fill.update(size_cm=deco["size_cm"], torso_share=round(100 * deco["size_cm"] / scale_cm))
         refs.append(ref_png(deco["artwork"]))
     change = template.format(**fill)
     if decorated:  # a design without text would leave a double space
@@ -104,7 +105,7 @@ def main() -> int:
 
     try:
         path, res = repair_image(Path(args.image), args.reason)
-    except NotARender as e:
+    except (NotARender, garments.CompileError) as e:  # nothing was spent
         print(f"error: {e}")
         return 2
     except RepairLimitReached as e:

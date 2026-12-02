@@ -328,6 +328,41 @@ def test_budget_stop_spends_nothing_more(env):
     assert qa_events(env.rows)[-1]["colour"] == {}  # the contact sheet reads colour as a dict
 
 
+def test_garment_kind_unknown_is_a_plain_check_failure(env, monkeypatch, capsys):
+    """A render whose garment kind can't be told (garments.CompileError, e.g. from qa.garment_mask) stops the checks
+    with a plain reason, never a traceback: the studio flags it, the CLI prints an error. Nothing more is spent."""
+    import dotenv
+
+    from pipeline.garments import CompileError
+
+    env.colour = CompileError("zz-review-test_final.jpg: no logged shot to tell its garment kind")
+    r = env.run(LOGO_SID)
+    assert env.calls == ["colour"] and env.brain.calls == []
+    assert r["complete"] is False and (r["next"], r["next_code"]) == ("flag", None)
+    assert r["reason"] == ("The colour check could not run: "
+                           "zz-review-test_final.jpg: no logged shot to tell its garment kind")
+    assert r["colour"] is None and r["stray"] is None and r["logo"] is None
+    assert qa_events(env.rows)[-1]["next"] == "flag"
+
+    env.calls.clear()
+    env.colour, env.logo = COLOUR_PASS, CompileError("catalogue 'x': unknown garment kind 'cape'")
+    r = env.run(LOGO_SID)
+    assert env.calls == ["colour", "stray", "logo"] and env.brain.calls == []
+    assert r["reason"] == "The logo check could not run: catalogue 'x': unknown garment kind 'cape'"
+    assert r["next"] == "flag"
+
+    env.rows.clear()
+    env.colour = CompileError("zz-review-test_final.jpg: no logged shot to tell its garment kind")
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setattr(qa.shutil, "move", lambda src, dest: pytest.fail("moved"))
+    env.rows.append({"status": "ok", "shot_id": SID, "phase": "final", "file": f"out/finals/{IMAGE.name}"})
+    monkeypatch.setattr(sys, "argv", ["qa", str(IMAGE), "--fail", "drawcord_shape"])
+    assert qa.main() == 2
+    assert capsys.readouterr().out.splitlines() == [
+        "error: zz-review-test_final.jpg: no logged shot to tell its garment kind"]
+    assert qa_events(env.rows) == []
+
+
 def test_colour_not_measured_is_incomplete(env):
     env.colour = {"result": "error", "reason": "garment mask too small", "mask_source": "vision"}
     r = env.run()

@@ -24,14 +24,13 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import artwork, designs, ledger
+from . import artwork, designs, garments, ledger
 from .colour import de2000, hex_to_rgb, lab_to_srgb, robust_median_lab, srgb_to_lab
-from .compile import is_missing, load_json
+from .compile import _a, is_missing, load_json
 from .designs import design_for, is_client, is_raster, rgba_png
 
 ROOT = ledger.ROOT
 PNG_DIR = ROOT / "brand" / "designs" / "png"
-ASSUMED_CHEST_WIDTH_CM = 60.0  # flat chest width, used only until catalogue measurements are filled in
 LINEAGE_STEPS = 20  # how far made_from_composite follows source links
 
 # Why gate() refuses an image's logo (the studio shows its own words; the CLI prints these)
@@ -79,10 +78,10 @@ def rasterize(svg: Path) -> tuple[Path, Path]:
     return out, ref
 
 
-def _chest_cm(spec: dict) -> float | None:
-    cat = load_json(Path("catalogue") / f"{spec['shot']['garment']['catalogue']}.json")
-    m = cat.get("measurements_cm", {}).get("M", {}).get("chest_width")
-    return None if is_missing(m) else float(m)
+def _scale(spec: dict) -> tuple[float, bool]:
+    """(cm, assumed) for the shot's style: garments.logo_scale of its catalogue entry and garment kind."""
+    cat = garments.load_catalogue(spec["shot"]["garment"]["catalogue"])
+    return garments.logo_scale(cat, garments.kind_of(cat))
 
 
 # --- verification -------------------------------------------------------------------------
@@ -134,6 +133,11 @@ def rendered_decorations(spec: dict) -> list[dict]:
     return [d for d in decorations if d.get("render_mode") == "generate_and_verify"]
 
 
+def locate_target(kind: dict, deco: dict) -> str:
+    """What the vision call is asked to find and read: one decoration, on the garment kind's noun."""
+    return f"the {deco['type']} logo or graphic on the {deco['placement']} of the {kind['noun']}"
+
+
 def verify(image: Path) -> dict:
     """Verify each rendered decoration: text read by vision (exact, unless the design has no text), outline IoU,
     ink colour and size. A measurement that could not be made fails: no torso panel to scale from ("size",
@@ -144,6 +148,7 @@ def verify(image: Path) -> dict:
 
     entry = ledger.find(image)
     spec = json.loads(spec_path(entry["shot_id"]).read_text(encoding="utf-8"))
+    kind = garments.kind_for_spec(spec)
     decos = rendered_decorations(spec)
     designs = [design_for(d["artwork"]) for d in decos]
     for deco, design in zip(decos, designs):
@@ -158,7 +163,7 @@ def verify(image: Path) -> dict:
             {"event": "vision", "purpose": "logo_locate_read", "provider": vision.name, "model": vision.model,
              "tier": "qa", "image": rel(image)},
             vision.estimate(),
-            lambda: vision.locate_and_read(image, f"the {deco['type']} logo or graphic on the {deco['placement']} of the hoodie"),
+            lambda: vision.locate_and_read(image, locate_target(kind, deco)),
         )
         if not res.data or "box" not in res.data[0]:
             results.append({"placement": deco["placement"], "found": False, "codes": ["logo_shape"]})
@@ -178,12 +183,12 @@ def verify(image: Path) -> dict:
         if len(ink_px) and design.get("colours"):
             ink_lab = robust_median_lab(srgb_to_lab(ink_px), 10)
             ink_de = min(de2000(ink_lab, srgb_to_lab(np.array(hex_to_rgb(c), float))) for c in design["colours"])
-        # size: logo width against the torso panel, whose real width comes from the catalogue (an assumed chest
+        # size: logo width against the torso panel, whose real width comes from the catalogue (the kind's assumed
         # width still measures; a torso panel the vision call did not find does not)
         geo = placement_geometry(image, deco["placement"])
         torso_px = abs(geo["torso_box"][2] - geo["torso_box"][0])
-        chest_cm = _chest_cm(spec)
-        est_cm = (hit["box"][2] - hit["box"][0]) / torso_px * (chest_cm or ASSUMED_CHEST_WIDTH_CM) if torso_px else None
+        chest_cm, chest_assumed = _scale(spec)
+        est_cm = (hit["box"][2] - hit["box"][0]) / torso_px * chest_cm if torso_px else None
         unmeasured = [part for part, missing in (("size", est_cm is None), ("ink", ink_de is None)) if missing]
         codes = []
         if est_cm is None or not deco["size_cm"] * cfg["size_low"] <= est_cm <= deco["size_cm"] * cfg["size_high"]:
@@ -198,7 +203,7 @@ def verify(image: Path) -> dict:
                         "text_read": hit.get("text", ""), "text_expected": expected, "text_ok": text_ok,
                         "iou": round(iou, 3), "ink_de": None if ink_de is None else round(ink_de, 2),
                         "size_cm_est": None if est_cm is None else round(est_cm, 1), "size_cm_spec": deco["size_cm"],
-                        "chest_cm_assumed": chest_cm is None, "unmeasured": unmeasured, "codes": codes})
+                        "chest_cm_assumed": chest_assumed, "unmeasured": unmeasured, "codes": codes})
     verdict = {"result": "pass" if results and not any(r["codes"] for r in results) else "fail", "decorations": results}
     ledger.record({"event": "logo_verify", "file": rel(image), "shot_id": entry["shot_id"], **verdict})
     return verdict
@@ -367,21 +372,29 @@ PRESETS = {
 TECHNIQUE_PRESET = {"screen print": "print", "flat embroidery": "flat_embroidery", "3D puff embroidery": "3d_puff"}
 
 
+def geometry_prompt(kind: dict, placement: str) -> str:
+    """The placement-geometry vision prompt, in the garment kind's words (noun, logo.panel, logo.occluders)."""
+    noun, logo = kind["noun"], kind["logo"]
+    return (
+        f"This is {_a(noun)} {noun}. Return one JSON object with: "
+        f"\"centre\": [y, x], the centre of the {placement} print area (left and right are the wearer's); "
+        f"\"torso_box\": [ymin, xmin, ymax, xmax], {logo['panel']}; "
+        "\"occluders\": a list of objects that hang or sit in front of the fabric near that print area, "
+        f"such as {logo['occluders']}, each as "
+        "{\"label\", \"box_2d\": [ymin, xmin, ymax, xmax], \"mask\": polygon of [x, y] points}. "
+        "All coordinates normalised to 0-1000."
+    )
+
+
 def placement_geometry(image: Path, placement: str) -> dict:
     """Vision: centre of the placement area, the torso panel box (for scale) and polygons of anything
-    hanging in front of the fabric near the print (drawcords, aglets, hands), all in pixels."""
+    hanging in front of the fabric near the print, all in pixels. The garment kind comes from the image's logged
+    shot (garments.kind_for_image), before any call: an unlogged image raises CompileError and spends nothing."""
     from .providers.vision import GeminiVision, VisionResult, _looks_yx
     from .qa import rel
 
+    prompt = geometry_prompt(garments.kind_for_image(image), placement)
     vision = GeminiVision()
-    prompt = (
-        "This is a hoodie. Return one JSON object with: "
-        f"\"centre\": [y, x], the centre of the {placement} print area (left and right are the wearer's); "
-        "\"torso_box\": [ymin, xmin, ymax, xmax], the torso panel between the two armhole seams, excluding sleeves "
-        "and hood; \"occluders\": a list of objects that hang or sit in front of the fabric near that print area, "
-        "such as each drawcord with its aglet, or hands, each as {\"label\", \"box_2d\": [ymin, xmin, ymax, xmax], "
-        "\"mask\": polygon of [x, y] points}. All coordinates normalised to 0-1000."
-    )
 
     def call() -> VisionResult:
         data, cost, units, (w, h) = vision._ask(image, prompt)
@@ -424,23 +437,26 @@ def composite(image: Path, artwork: str, placement: str, size_cm: float, preset:
               geometry: dict | None = None) -> tuple[np.ndarray, dict]:
     """Place the real artwork on the garment: scale from size_cm, follow folds with a displacement
     map from the fabric, carry the fabric's light and texture, then apply the decoration finish.
-    Raster artwork and an unconfirmed client logo are refused (LogoError) before anything is read or spent."""
+    Raster artwork, an unconfirmed client logo and an image without a logged shot (no garment kind to scale by)
+    are refused (LogoError) before anything is read or spent."""
     from .qa import load_rgb
 
     refusal = placement_refusal(artwork)
     if refusal:
         raise LogoError(refusal)
     p = PRESETS[preset]
+    # scale by the image's own style (its logged shot), known before anything is read or spent
+    spec = _logged_spec((ledger.find(image) or {}).get("shot_id"))
+    if spec is None:
+        raise LogoError(f"{Path(image).name}: no logged shot to tell its garment kind")
+    try:
+        chest_cm, chest_assumed = _scale(spec)
+    except garments.CompileError as e:
+        raise LogoError(str(e)) from None
     rgb = load_rgb(image).astype(np.float32)
     H, W = rgb.shape[:2]
     geo = geometry or placement_geometry(image, placement)
     chest_px = abs(geo["torso_box"][2] - geo["torso_box"][0])
-    cat_chest = None
-    entry = ledger.find(image)
-    if entry and entry.get("shot_id"):
-        from .qa import spec_path
-        cat_chest = _chest_cm(json.loads(spec_path(entry["shot_id"]).read_text(encoding="utf-8")))
-    chest_cm = cat_chest or ASSUMED_CHEST_WIDTH_CM
     px_per_cm = chest_px / chest_cm
 
     art = Image.open(ROOT / rgba_png(artwork)).convert("RGBA")
@@ -464,7 +480,7 @@ def composite(image: Path, artwork: str, placement: str, size_cm: float, preset:
     mx, my = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
     layer = cv2.remap(layer, mx + gx * strength, my + gy * strength, cv2.INTER_LINEAR)
     alpha = np.clip(layer[..., 3] / 255.0, 0, 1)
-    if geo.get("occluders"):  # drawcords and hands stay in front of the decoration
+    if geo.get("occluders"):  # anything hanging in front of the fabric stays in front of the decoration
         from .qa import polygon_mask
         occ = polygon_mask((H, W), [o["polygon"] for o in geo["occluders"]])
         occ = cv2.GaussianBlur(occ.astype(np.float32) / 255.0, (0, 0), 1.0)  # outlines already run slightly wide
@@ -493,7 +509,7 @@ def composite(image: Path, artwork: str, placement: str, size_cm: float, preset:
     art_rgb = lab_to_srgb(art_lab).astype(np.float32)
     out = out * (1 - alpha[..., None]) + art_rgb * alpha[..., None]
     info = {"artwork": artwork, "placement": placement, "size_cm": size_cm, "preset": preset,
-            "px_per_cm": round(px_per_cm, 2), "chest_cm": chest_cm, "chest_cm_assumed": cat_chest is None,
+            "px_per_cm": round(px_per_cm, 2), "chest_cm": chest_cm, "chest_cm_assumed": chest_assumed,
             "centre": geo["centre"], "torso_box": geo["torso_box"], "occluders": len(geo.get("occluders", []))}
     return np.clip(out, 0, 255), info
 
@@ -508,7 +524,7 @@ def as_shot_spec(shot_id: str) -> dict:
 def main() -> int:
     try:
         return _run()
-    except LogoError as e:  # nothing was spent: a plain CLI error, no traceback
+    except (LogoError, garments.CompileError) as e:  # nothing was spent: a plain CLI error, no traceback
         raise SystemExit(f"error: {e}") from None
 
 
@@ -562,7 +578,8 @@ def _run() -> int:
     rgb, info = composite(image, artwork, placement, size_cm, preset)
     out = _derived(image, f"logo-{Path(artwork).stem}", rgb, entry, "composite", {"composite": info})
     if info["chest_cm_assumed"]:
-        print(f"warn  chest width not in catalogue; assumed {ASSUMED_CHEST_WIDTH_CM} cm for scale")
+        scale_words = garments.kind_for_image(image)["logo"]["scale_words"]
+        print(f"warn  {scale_words} not in catalogue; assumed {info['chest_cm']} cm for scale")
     print(f"composited -> {rel(out)}  ({info['preset']}, {info['size_cm']} cm, {info['px_per_cm']} px/cm)")
     return 0
 

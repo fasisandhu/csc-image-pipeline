@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import json
 import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -13,25 +15,10 @@ from . import ledger
 from .generate import run
 from .providers import ProviderError
 
-DRAFT_PROMPT = (
-    '{"subject": "product packshot of a single hoodie", '
-    '"garment": "heavyweight 450 GSM cotton fleece pullover hoodie, washed black, double-layer hood, '
-    'flat drawcords with metal aglets, kangaroo pocket, 2x2 rib cuffs and hem", '
-    '"decoration": "plain, unbranded", "scene": "seamless light grey studio background", '
-    '"camera": "front view, straight on, 50mm, full garment in frame", '
-    '"lighting": "soft even studio light", '
-    '"style": "clean editorial streetwear catalogue, true-to-life colour, soft natural contrast, no film grain"}'
-)
-REF_PROMPT = "Image 0 is the layout reference. Same hoodie and framing, rotated to a three-quarter view."
-FINAL_PROMPT = (
-    "Front-view product packshot of a heavyweight 450 GSM cotton-rich fleece pullover hoodie in washed black, "
-    "laid out as a ghost-mannequin catalogue shot. The fabric is thick and stands away from the body, with a "
-    "double-layer hood holding its shape, flat drawcords with metal aglets through metal eyelets, a kangaroo "
-    "pocket attached at the hem, wide 2x2 rib cuffs and hem, and coverstitched seams. Plain and unbranded. "
-    "Straight-on camera, 50mm, whole garment centred with even margins. Soft even studio light on a seamless "
-    "light grey background. Clean editorial streetwear catalogue, true-to-life colour, soft natural contrast, "
-    "no film grain. Image 1 is a rough layout sketch; match its framing only."
-)
+_PROMPTS = json.loads(Path(__file__).with_name("smoke_prompts.json").read_text(encoding="utf-8"))  # fixed text
+DRAFT_PROMPT = _PROMPTS["DRAFT_PROMPT"]
+REF_PROMPT = _PROMPTS["REF_PROMPT"]
+FINAL_PROMPT = _PROMPTS["FINAL_PROMPT"]
 
 
 def main(which: str = "all") -> int:

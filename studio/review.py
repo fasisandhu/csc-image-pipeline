@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from pipeline import ledger, logo, qa
-from pipeline.compile import ROOT, is_missing, load_json, resolve_colour
+from pipeline.compile import ROOT, CompileError, is_missing, load_json, resolve_colour
 from pipeline.providers import ProviderError
 
 from .brain import BrainError, get_brain
@@ -81,9 +81,9 @@ def run_checks(image: Path, shot_id: str, user: str) -> dict:
     """Check one render. Returns {colour, stray, logo, visual, codes, next, next_code, complete, reason,
     face_unchecked}.
 
-    Each check goes through its own ledgered call; none is retried. A budget stop or a failed provider call
-    ends the checks there (nothing more is spent) and the result is "flag" with a plain reason. Records one
-    ledger `qa` event (by "studio"); moving the image is left to the caller.
+    Each check goes through its own ledgered call; none is retried. A budget stop, a failed provider call or a
+    garment kind that cannot be told (CompileError) ends the checks there (nothing more is spent) and the result is
+    "flag" with a plain reason. Records one ledger `qa` event (by "studio"); moving the image is left to the caller.
 
     On a model shot whose cast member has no approved reference sheet, the AI is not asked about the face (there
     is nothing to compare it with). Its line is added after the verdict as "not checked" and face_unchecked is
@@ -116,6 +116,8 @@ def run_checks(image: Path, shot_id: str, user: str) -> dict:
         stopped = f"The checks stopped at the {STEP_WORDS[step]} because the budget is reached: {e}"
     except ProviderError as e:
         stopped = f"The {STEP_WORDS[step]} failed and was not retried: {e}"
+    except CompileError as e:  # the garment kind could not be told (qa.garment_mask, logo.verify): nothing spent
+        stopped = f"The {STEP_WORDS[step]} could not run: {e}"
 
     if stopped:
         visual = {"lines": [], "error": "The AI visual review did not run because the checks stopped."}

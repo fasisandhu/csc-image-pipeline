@@ -1,7 +1,7 @@
 from studio.notes import plain_warning
 
 CATALOGUE = "Some catalogue details for this style are still being confirmed with the factory."
-WORKING = "Some details in this image are working values the factory still has to confirm."
+WORKING = "This style also uses working values the factory still has to confirm."
 
 
 def test_plain_warnings():

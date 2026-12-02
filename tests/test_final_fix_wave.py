@@ -97,8 +97,8 @@ def test_style_note_and_catalogue_warning_agree(client):
 
 
 def test_working_values_still_named_in_the_preview(client):
-    """A `_confirm` working value goes into the image as it is: the preview still says so, in its own words, so it
-    never contradicts the tile's "images show only what's confirmed" note."""
+    """A style with `_confirm` working values (a copied max size, a fit wording) says so at style level: true whether
+    or not a given shot uses one, and never at odds with the style note, which only says gaps are left out."""
     from studio.notes import WORKING_NOTE
 
     for cid, cat in catalogues().items():
@@ -264,3 +264,15 @@ def test_qa_cli_sends_a_failed_sublimation_logo_to_a_person(monkeypatch, tmp_pat
     out = capsys.readouterr().out.splitlines()
     assert "verdict fail  codes ['logo_text']  next: composite logo_text" in out  # a placeable technique: unchanged
     assert not any(line.startswith("PERSON") for line in out)
+
+
+def test_jacket_purposes_name_no_part_a_style_may_leave_unconfirmed():
+    """A kind-wide purpose sentence is shared by every jacket, so it never names a part that must_show_parts gates
+    (the front closure, the collar): a style whose part is TODO would be asked for it anyway (the bomber's invented
+    zip hardware in the plan-5 demo). Confirmed parts still reach the prompt through must_show."""
+    from pipeline.garments import kinds
+    kind = kinds()["jacket"]
+    gated = [p.removeprefix("the ") for p in kind["must_show_parts"]]
+    for rid, recipe in kind["recipes"].items():
+        for word in gated + ["front closed"]:
+            assert word not in recipe["purpose"], (rid, word)

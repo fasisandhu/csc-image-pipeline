@@ -4,7 +4,7 @@
      "tip": "Website samples go on our site with the caption \"Concept render. Production photos are shot for every order.\" A client mockup shows one customer their idea for approval before they order.",
      "options": [{"id": "website", "label": "Website sample"}, {"id": "client", "label": "Client mockup"}]},
     {"id": "catalogue", "title": "Garment and style", "hint": "Pick the garment and its style", "kind": "choice", "source": "catalogue", "required": true,
-     "tip": "Hoodies, tees, jackets and sportswear jerseys, each in a few starting styles from our website. A style marked “Details unconfirmed” has details the factory hasn't confirmed yet; its images show only what's confirmed."},
+     "tip": "Hoodies, tees, jackets and sportswear jerseys, each in a few starting styles from our website. A style marked “Details unconfirmed” has details the factory hasn't confirmed yet; they are left out of its images."},
     {"id": "colour", "title": "Colour", "hint": "Samples only; customers can choose any colour", "kind": "colour", "source": "palette", "required": true,
      "tip": "These are sample colours for pictures; a customer can have any colour. Pick Custom to type a colour name and its hex code, such as #1F6F78."},
     {"id": "gsm", "title": "Fabric weight", "hint": "Changes how the garment hangs in the picture", "kind": "choice", "source": "gsm", "required": true, "show_if": {"catalogue.weight": "gsm"},

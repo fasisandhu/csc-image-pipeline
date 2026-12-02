@@ -9,7 +9,7 @@ As soon as an image is made, Studio checks it:
 - **Colour:** measured against the colour you chose.
 - **Stray text:** any text that is not your design or the neck label.
 - **Logo:** its text, shape, colours and size, when the image has a design.
-- **Garment details:** an AI looks at the garment's own details (on a hoodie the drawcords, cuffs and hem, shoulder seams, pocket, hood and drape; on a tee the collar, the cuffs (long sleeve) and the fabric; on a jacket the trims (bomber and varsity), the snap front (varsity), the collar and pockets (work jacket) and the fabric; on a jersey the collar (rugby), the mesh (basketball) and the fabric) and, on a model, the hands. It checks the face only once that model has an approved reference photo.
+- **Garment details:** an AI looks at the garment's own details (on a hoodie the drawcords, cuffs and hem, shoulder seams, pocket, hood and drape; on a tee the collar, the shoulder seam (boxy), the cuffs (long sleeve) and the fabric; on a jacket the trims (bomber and varsity), the snap front (varsity), the collar and pockets (work jacket) and the fabric; on a jersey the collar (rugby), the mesh (basketball) and the fabric) and, on a model, the hands. It checks the face only once that model has an approved reference photo.
 
 The results show beside the image: ✓ passed, ✗ a problem, ↻ fixed automatically, ? please look. A box on the image marks where the logo check found the logo. Read the checks explains each one.
 

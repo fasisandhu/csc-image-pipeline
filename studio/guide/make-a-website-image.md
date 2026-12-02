@@ -2,7 +2,7 @@
 
 Everything happens on the **Create image** tab, in six steps. Nothing is published or sent anywhere.
 
-Studio makes {{garments.styles}}. A style marked “Details unconfirmed” has details the factory hasn't confirmed yet; its images show only what's confirmed. Choose it to read the full note with the cost estimate. Tees, jackets and jerseys pick a named fabric instead of a GSM weight.
+Studio makes {{garments.styles}}. A style marked “Details unconfirmed” has details the factory hasn't confirmed yet; they are left out of its images. Choose it to read the full note with the cost estimate. Tees, jackets and jerseys pick a named fabric instead of a GSM weight.
 
 ## 1. Type your idea, or skip and pick
 

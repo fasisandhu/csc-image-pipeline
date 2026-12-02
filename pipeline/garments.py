@@ -268,7 +268,7 @@ def kind_for_image(image) -> dict:
     return kind_for_spec(spec)
 
 
-UNCONFIRMED_NOTE = "Some details aren't confirmed with the factory yet; images show only what's confirmed."
+UNCONFIRMED_NOTE = "Some details aren't confirmed with the factory yet and are left out of images."
 
 
 def prompt_gaps(cat: dict) -> list[str]:

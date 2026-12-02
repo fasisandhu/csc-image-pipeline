@@ -259,7 +259,7 @@ def test_style_notes(client):
         assert prompt_gaps(load_catalogue(cid)) and style_info(load_catalogue(cid))["note"] == UNCONFIRMED_NOTE, cid
     assert "pockets" in prompt_gaps(load_catalogue("pullover-boxy"))  # a TODO part is a gap
     assert "cuffs" not in prompt_gaps(load_catalogue("tee-boxy"))  # a null part is not part of the style
-    assert UNCONFIRMED_NOTE == "Some details aren't confirmed with the factory yet; images show only what's confirmed."
+    assert UNCONFIRMED_NOTE == "Some details aren't confirmed with the factory yet and are left out of images."
     assert style_info(load_catalogue("jacket-bomber")) == {"kind": "jacket", "drawing": "#j-jacket",
                                                            "note": UNCONFIRMED_NOTE}
     assert style_info(load_catalogue("pullover-classic"))["drawing"] == "#h-classic"  # the kind's own

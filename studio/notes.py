@@ -4,9 +4,10 @@ from __future__ import annotations
 import re
 
 CATALOGUE_NOTE = "Some catalogue details for this style are still being confirmed with the factory."
-# A `_confirm` working value (a copied max size, a fit wording) is used in the image as it is: said in its own words,
-# so it never contradicts the tile's note that unconfirmed details are left out of images (CATALOGUE_NOTE).
-WORKING_NOTE = "Some details in this image are working values the factory still has to confirm."
+# A style's `_confirm` working values (a copied max size, a fit wording) are used as they are. Said at style level, since
+# a given shot may not use one, and in words that sit beside the style note (gaps are left out of images) without
+# contradicting it.
+WORKING_NOTE = "This style also uses working values the factory still has to confirm."
 CAST = re.compile(r"cast (.+?): no approved reference sheet yet")
 
 

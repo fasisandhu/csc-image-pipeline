@@ -278,7 +278,7 @@
       },
       "recipes": {
         "packshot-front": {
-          "purpose": "Front ghost-mannequin packshot of a single jacket for the product page, body shape filled out, laid straight and symmetrical so the collar, the front closure, both cuffs and the hem read clearly, with the whole shape easy to read at a glance",
+          "purpose": "Front ghost-mannequin packshot of a single jacket for the product page, body shape filled out, laid straight and symmetrical so the front, both cuffs and the hem read clearly, with the whole shape easy to read at a glance",
           "must_show": [
             "the front closure",
             "the collar",
@@ -286,7 +286,7 @@
           ]
         },
         "packshot-back": {
-          "purpose": "Back ghost-mannequin packshot of a single jacket for the product page, body shape filled out, laid straight and symmetrical so the back panel, the collar and the hem read clearly, with the whole shape easy to read at a glance",
+          "purpose": "Back ghost-mannequin packshot of a single jacket for the product page, body shape filled out, laid straight and symmetrical so the back panel and the hem read clearly, with the whole shape easy to read at a glance",
           "must_show": [
             "the full back panel",
             "the collar"
@@ -307,7 +307,7 @@
           ]
         },
         "flat-lay": {
-          "purpose": "Flat lay of a single jacket for the product page, laid straight and symmetrical on the surface, the front closed, the sleeves relaxed at the sides and the collar and hem lying flat, with the whole shape easy to read at a glance",
+          "purpose": "Flat lay of a single jacket for the product page, laid straight and symmetrical on the surface, the sleeves relaxed at the sides and the hem lying flat, with the whole shape easy to read at a glance",
           "must_show": [
             "the front closure",
             "the collar",

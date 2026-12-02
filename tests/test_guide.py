@@ -195,7 +195,7 @@ def test_review_and_approve_page_renders():
     assert "all images, packshots, on-model, one kind of garment (hoodies, tees, jackets or jerseys), or one style" in page
     assert page.count("one kind of garment") == 1 and "one kind of garment" not in guide.render("rules")
     # the garment checks it names are the ones the checklists hold (final fix wave R2)
-    assert ("on a tee the collar, the cuffs (long sleeve) and the fabric; on a jacket the trims (bomber and varsity), "
+    assert ("on a tee the collar, the shoulder seam (boxy), the cuffs (long sleeve) and the fabric; on a jacket the trims (bomber and varsity), "
             "the snap front (varsity), the collar and pockets (work jacket) and the fabric; on a jersey the collar "
             "(rugby), the mesh (basketball) and the fabric") in page
     assert "on a jersey the collar, trims and cuffs" not in page

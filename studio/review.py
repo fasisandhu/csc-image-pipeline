@@ -23,6 +23,7 @@ from .tasks import visual_review
 # brand/qa_checklist.json items measured by a script (colour_check, stray_text_check, logo.verify), not by eye
 MEASURED = ("colour", "no_text", "logo")
 FACE = "face"  # the item judged against the cast member's approved reference sheet
+NOT_FOR_STYLE = "The AI flagged something that doesn't apply to this style."  # its reason code needs a part the style lacks
 STEP_WORDS = {"colour": "colour check", "stray": "text check", "logo": "logo check"}
 
 
@@ -72,20 +73,24 @@ def _incomplete(colour: dict | None, visual: dict) -> str | None:
     lines = visual["lines"]
     if not lines or any(line["ok"] is None for line in lines):
         return "The AI visual review did not judge every checklist line."
-    if any(line["ok"] is False and not line["code"] for line in lines):
+    failed = [line for line in lines if line["ok"] is False and not line["code"]]
+    if failed and all(line.get("unmet_code") for line in failed):
+        return NOT_FOR_STYLE
+    if failed:
         return "The AI visual review found a fault that matches no known reason code."
     return None
 
 
 def _applicable(visual: dict, cat: dict) -> dict:
     """The visual review with each failed line's code dropped when the style does not have the part that code needs
-    (garments.code_applies): the fault stands with no code, so the check is incomplete and a person looks."""
+    (garments.code_applies): the fault stands with no code, so the check is incomplete and a person looks. The dropped
+    code stays on the line as `unmet_code`, so the reason can say the flag does not apply to this style."""
     rules = load_json("brand/repairs.json")["codes"]
 
     def keep(line: dict) -> dict:
         code = line.get("code")
         if line.get("ok") is False and code and not garments.code_applies(code, rules.get(code) or {}, cat):
-            return {**line, "code": None}
+            return {**line, "code": None, "unmet_code": code}
         return line
     return {**visual, "lines": [keep(line) for line in visual["lines"]]}
 

@@ -1,0 +1,69 @@
+{
+  "id": "jersey-basketball",
+  "kind": "jersey",
+  "checklist_tags": [
+    "side_panels",
+    "mesh"
+  ],
+  "_confirm": [
+    "decoration max sizes (left chest, centre chest, full back): copied from CLAUDE.md's general placements",
+    "neck label size: the hoodie value",
+    "decoration types: copied from the tees; sublimation is added with the techniques",
+    "sleeveless: the owner's amendment; the sportswear page does not say it"
+  ],
+  "source": "https://cutsewclub.com/products/sportswear",
+  "style_name": "Basketball Jersey",
+  "fit": "TODO: confirm with the factory",
+  "shoulder": "TODO: confirm with the factory",
+  "size_range": "TODO: confirm with the factory",
+  "measurements_cm": {
+    "_note": "Sample size used for renders. Add other sizes if needed.",
+    "M": {
+      "chest_width": "TODO",
+      "body_length": "TODO"
+    }
+  },
+  "fabric_options": [
+    {
+      "id": "athletic-mesh",
+      "name": "athletic mesh",
+      "look": "breathable, open-hole mesh"
+    }
+  ],
+  "colours": "any: customer's choice. Sample images use brand/palette.json or a custom colour in the spec.",
+  "construction": {
+    "collar": "TODO: confirm with the factory",
+    "sleeves": "sleeveless",
+    "panels": "side panels and piping",
+    "seams": "TODO: confirm with the factory",
+    "fabric_texture": "breathable, open-hole mesh"
+  },
+  "decoration_types": [
+    "flat embroidery",
+    "screen print"
+  ],
+  "labels": {
+    "neck": {
+      "type": "woven",
+      "size_cm": [
+        5,
+        2
+      ]
+    },
+    "hang_tag": {
+      "spec": "TODO: confirm with the factory"
+    }
+  },
+  "moq": 30,
+  "decoration_placements": {
+    "left chest": {
+      "max_cm": 9
+    },
+    "centre chest": {
+      "max_cm": 22
+    },
+    "full back": {
+      "max_cm": 30
+    }
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "id": "pullover-boxy",
+  "kind": "hoodie",
+  "checklist_tags": [],
+  "_confirm": [
+    "pockets"
+  ],
+  "source": "https://cutsewclub.com/products/hoodies",
+  "style_name": "Boxy Pullover Hoodie",
+  "fit": "Cropped, boxy body with dropped shoulders.",
+  "shoulder": "dropped",
+  "size_range": "TODO: confirm with the factory",
+  "measurements_cm": {
+    "_note": "Sample size used for renders. Add other sizes if needed.",
+    "M": {
+      "chest_width": "TODO",
+      "body_length": "TODO",
+      "sleeve_length": "TODO"
+    }
+  },
+  "gsm_options": [
+    320,
+    380,
+    450
+  ],
+  "weight_look": {
+    "320": "drapes softly",
+    "380": "holds gentle structure",
+    "450": "stands away from the body, with thick rib and a hood that keeps its shape"
+  },
+  "drawing": "#h-boxy",
+  "colours": "any: customer's choice. Sample images use brand/palette.json or a custom colour in the spec.",
+  "construction": {
+    "hood": "thick double-layer hood with centre seam",
+    "drawcords": "flat woven drawcords, about 1 cm wide, with metal aglets, through metal eyelets",
+    "pockets": "TODO: kangaroo or split; confirm with the factory",
+    "cuffs_hem": "2x2 rib cuffs and hem, distinct from the body fabric",
+    "seams": "coverstitched seams",
+    "zip": null
+  },
+  "decoration_types": [
+    "flat embroidery",
+    "3D puff embroidery",
+    "screen print"
+  ],
+  "labels": {
+    "neck": {
+      "type": "woven",
+      "size_cm": [
+        5,
+        2
+      ]
+    },
+    "hang_tag": {
+      "spec": "TODO: confirm with the factory"
+    }
+  },
+  "moq": 30,
+  "decoration_placements": {
+    "left chest": {
+      "max_cm": 9
+    },
+    "centre chest": {
+      "max_cm": 22
+    },
+    "full back": {
+      "max_cm": 30
+    },
+    "sleeve": {
+      "max_cm": "TODO"
+    }
+  }
+}

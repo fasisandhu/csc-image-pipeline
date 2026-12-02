@@ -20,8 +20,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .designs import NOT_CONFIRMED, design_for, is_client, is_raster, ref_png
-from .garments import (CompileError, article, checklist_tags, construction_parts, is_missing, kind_of,
-                       load_catalogue, weight_key, weight_option)
+from .garments import (CompileError, article, checklist_tags, construction_parts, has_pockets, is_missing, kind_of,
+                       load_catalogue, weight_key, weight_option, when_active)
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS_DIR = ROOT / "specs"                      # hand-written specs (tracked): never a client's
@@ -165,7 +165,8 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
         _sentence(f"The garment is {article(cat['style_name'])} {cat['style_name'].lower()} in {weight}" + (f": {fit}" if fit else "")),
         _sentence(look_sentence),
         _sentence(f"The colour is {colour_text}"),
-        _sentence(f"Construction: {_join(construction, '; ')}"),
+        _sentence("Construction: " + (" and ".join(construction) if len(construction) == 2 else _join(construction, "; ")))
+        if construction else "",
     ]))
 
     # --- references (order = image numbering) --------------------------------------------
@@ -269,7 +270,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
     flux = {
         "subject": shot["purpose"] + (f"; worn by {cast_desc}, {m['pose']}" if cast_desc else ""),
         "garment": f"{cat['style_name'].lower()}, {weight}, {fit}; {flux_look}; "
-                   f"colour {colour_text}; {'; '.join(construction)}",
+                   f"colour {colour_text}" + "".join(f"; {part}" for part in construction),
         "decoration": " ".join(deco_text),
         "scene": shot["background"],
         "camera": f"{cam['angle']}, {cam['lens']}, {cam['framing']}",
@@ -279,6 +280,8 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
 
     # --- QA checklist --------------------------------------------------------------------
     active = {"always"} | checklist_tags(cat, kind)
+    if has_pockets(cat, kind):
+        active.add("pockets")
     if m.get("present"):
         active.add("model")
     if shot.get("decoration"):
@@ -289,7 +292,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
                    else {"fabric_name": option["label"], "fabric_look": option["look"]})
     fill = {"shoulder": shoulder or "unknown", **weight_fill,
             "colour_name": colour["name"], "colour_hex": hex_, "cast": m.get("cast", "")}
-    qa = [i["text"].format(**fill) for i in checklist["items"] if i["when"] in active]
+    qa = [i["text"].format(**fill) for i in checklist["items"] if when_active(i["when"], active)]
     qa += [f"Shows: {x}" for x in shot.get("must_show", [])]
     qa += [f"Free of: {x}" for x in shot.get("avoid", [])]
 

@@ -190,6 +190,19 @@ def checklist_tags(cat: dict, kind: dict) -> set[str]:
     return set(kind["checklist_tags"]) | set(cat.get("checklist_tags", [])) | {weight}
 
 
+def has_pockets(cat: dict, kind: dict) -> bool:
+    """Whether the style has confirmed pockets: the kind lists pockets among its construction parts and the catalogue
+    gives them. A wording that names pockets (a hands line, a repair) is for such a style only."""
+    value = (cat.get("construction") or {}).get("pockets")
+    return "pockets" in kind["construction_keys"] and isinstance(value, str) and not is_missing(value)
+
+
+def when_active(when: str, active: set[str]) -> bool:
+    """Whether a brand/qa_checklist.json `when` holds for the active tags: one tag, or several joined with "+" (all must
+    hold); a leading "!" means the tag is absent."""
+    return all((term[1:] not in active) if term.startswith("!") else (term in active) for term in when.split("+"))
+
+
 def code_applies(code: str, rule: dict, cat: dict) -> bool:
     """Whether a brand/repairs.json code (its `rule`) applies to a catalogue style: False when the rule `needs` a part
     the style does not have confirmed. The part is the catalogue's construction key of that name, else its top-level
@@ -224,3 +237,32 @@ def kind_for_image(image) -> dict:
     except FileNotFoundError:
         raise refused from None
     return kind_for_spec(spec)
+
+
+UNCONFIRMED_NOTE = "Some details aren't confirmed with the factory yet; images show only what's confirmed."
+
+
+def prompt_gaps(cat: dict) -> list[str]:
+    """The names of the prompt facts a style leaves out because the factory has not confirmed them: "fit" or "shoulder"
+    when missing, each of the kind's construction parts that is TODO, and "weight" when a weight look is missing. A
+    part that is None is not part of this style and is no gap."""
+    kind = kind_of(cat)
+    gaps = [key for key in ("fit", "shoulder") if is_missing(cat.get(key))]
+    con = cat.get("construction") or {}
+    for key in kind["construction_keys"]:
+        value = con.get(key, "TODO")
+        if isinstance(value, dict):
+            value = value.get("type")
+        if value is not None and is_missing(value):
+            gaps.append(key)
+    if any(is_missing(o["look"]) for o in weight_options(cat)):
+        gaps.append("weight")
+    return gaps
+
+
+def style_info(cat: dict) -> dict:
+    """What the builder shows of a style: its kind id, its page drawing (the catalogue's own, else the kind's) and the
+    unconfirmed-details note (None when nothing is left out of its prompts)."""
+    kind = kind_of(cat)
+    return {"kind": kind["id"], "drawing": cat.get("drawing") or kind["drawing"],
+            "note": UNCONFIRMED_NOTE if prompt_gaps(cat) else None}

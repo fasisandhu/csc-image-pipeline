@@ -1,5 +1,5 @@
 {
-  "_note": "Garment QA checklist from CLAUDE.md; a shot's checklist keeps this file's order. 'when' filters items per shot by tag: always; a garment kind tag (hoodie) from brand/garment_kinds.json checklist_tags; a catalogue tag (pullover, zip) from the style's catalogue checklist_tags; a weight tag (gsm for a style sold by GSM, fabric for one sold by named fabric); model (on-model shots); decoration (any design); logo (a design rendered and verified). Each kind's negatives live in brand/garment_kinds.json.",
+  "_note": "Garment QA checklist from CLAUDE.md; a shot's checklist keeps this file's order. 'when' filters items per shot by tag: always; one tag, several joined with + (all must hold), a leading ! meaning the tag is absent (\"model+!pockets\"); a garment kind tag (hoodie) from brand/garment_kinds.json checklist_tags; a catalogue tag (pullover, zip, rib_collar, snap_front, side_panels, mesh ...) from the style's catalogue checklist_tags; a weight tag (gsm for a style sold by GSM, fabric for one sold by named fabric); model (on-model shots); pockets (the style has confirmed pockets, so a hands line may mention them); decoration (any design); logo (a design rendered and verified). Each kind's negatives live in brand/garment_kinds.json.",
   "items": [
     {
       "id": "drawcords",
@@ -37,9 +37,59 @@
       "text": "Hood double-layer with centre seam"
     },
     {
+      "id": "rib_collar",
+      "when": "rib_collar",
+      "text": "Thick rib collar, even width, distinct from the body"
+    },
+    {
+      "id": "rib_cuffs",
+      "when": "rib_cuffs",
+      "text": "Rib cuffs at the end of each long sleeve, even width"
+    },
+    {
+      "id": "rib_trims",
+      "when": "rib_trims",
+      "text": "Rib trims even width, distinct from the body"
+    },
+    {
+      "id": "snap_front",
+      "when": "snap_front",
+      "text": "Snap front: snaps in one straight line, evenly spaced"
+    },
+    {
+      "id": "corduroy_collar",
+      "when": "corduroy_collar",
+      "text": "Collar in corduroy, distinct from the canvas body"
+    },
+    {
+      "id": "patch_pockets",
+      "when": "patch_pockets",
+      "text": "Patch pockets symmetrical and sewn flat"
+    },
+    {
+      "id": "twill_collar",
+      "when": "twill_collar",
+      "text": "Collar in cotton twill, distinct from the jersey body"
+    },
+    {
+      "id": "side_panels",
+      "when": "side_panels",
+      "text": "Side panels and piping present and even on both sides"
+    },
+    {
+      "id": "mesh_texture",
+      "when": "mesh",
+      "text": "Mesh texture visible across the jersey body"
+    },
+    {
       "id": "drape",
       "when": "gsm",
       "text": "Drape matches {gsm} GSM: {weight_look}"
+    },
+    {
+      "id": "fabric_look",
+      "when": "fabric",
+      "text": "Fabric matches {fabric_name}: {fabric_look}"
     },
     {
       "id": "colour",
@@ -48,8 +98,13 @@
     },
     {
       "id": "hands",
-      "when": "model",
+      "when": "model+pockets",
       "text": "Hands correct (five fingers, not fused into pockets)"
+    },
+    {
+      "id": "hands_plain",
+      "when": "model+!pockets",
+      "text": "Hands correct (five fingers)"
     },
     {
       "id": "face",

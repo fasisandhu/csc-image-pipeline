@@ -1,0 +1,75 @@
+{
+  "id": "jacket-varsity",
+  "kind": "jacket",
+  "checklist_tags": [
+    "snap_front",
+    "rib_trims"
+  ],
+  "_confirm": [
+    "decoration max sizes (left chest, centre chest, full back): copied from CLAUDE.md's general placements",
+    "neck label size: the hoodie value"
+  ],
+  "source": "https://cutsewclub.com/products/jackets",
+  "style_name": "Varsity Jacket",
+  "fit": "TODO: confirm with the factory",
+  "shoulder": "TODO: confirm with the factory",
+  "size_range": "TODO: confirm with the factory",
+  "measurements_cm": {
+    "_note": "Sample size used for renders. Add other sizes if needed.",
+    "M": {
+      "chest_width": "TODO",
+      "body_length": "TODO",
+      "sleeve_length": "TODO"
+    }
+  },
+  "fabric_options": [
+    {
+      "id": "melton-wool",
+      "name": "melton wool",
+      "look": "dense, felted wool"
+    }
+  ],
+  "colours": "any: customer's choice. Sample images use brand/palette.json or a custom colour in the spec.",
+  "construction": {
+    "closure": "snap front",
+    "collar": "TODO: confirm with the factory",
+    "padding": "TODO: confirm with the factory",
+    "trims": "striped rib trims",
+    "pockets": "TODO: confirm with the factory",
+    "seams": "double-needle seams"
+  },
+  "decoration_types": [
+    "flat embroidery",
+    "screen print"
+  ],
+  "labels": {
+    "neck": {
+      "type": "woven",
+      "size_cm": [
+        5,
+        2
+      ]
+    },
+    "hang_tag": {
+      "spec": "TODO: confirm with the factory"
+    }
+  },
+  "moq": 30,
+  "decoration_placements": {
+    "left chest": {
+      "max_cm": 9
+    },
+    "centre chest": {
+      "max_cm": "TODO: snap front splits the chest; confirm with the factory"
+    },
+    "full back": {
+      "max_cm": 30
+    },
+    "sleeve": {
+      "max_cm": "TODO: confirm with the factory"
+    }
+  },
+  "deferred": [
+    "contrast sleeves: two-colour garments come in a later plan"
+  ]
+}

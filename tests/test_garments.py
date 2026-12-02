@@ -27,7 +27,9 @@ def test_every_catalogue_has_a_known_kind():
     paths = sorted(CATALOGUE_DIR.glob("*.json"))
     assert paths
     for path in paths:
-        assert kind_of(load_catalogue(path.stem))["id"] == "hoodie", path.name
+        assert kind_of(load_catalogue(path.stem))["id"] in kinds(), path.name
+    for name in ("pullover-classic", "pullover-oversized", "pullover-boxy", "zip"):
+        assert kind_of(load_catalogue(name))["id"] == "hoodie", name
 
 
 def test_unknown_kind_refused():
@@ -96,7 +98,11 @@ def test_hoodie_kind_equals_todays_code():
 
 
 def test_catalogues_ordered_by_kind():
-    assert list(catalogues()) == ["pullover-classic", "pullover-oversized", "zip"]
+    # the kinds' order (hoodie, tee, jacket, jersey), then the file name
+    assert list(catalogues()) == ["pullover-boxy", "pullover-classic", "pullover-oversized", "zip",
+                                  "tee-boxy", "tee-graphic", "tee-long-sleeve",
+                                  "jacket-bomber", "jacket-varsity", "jacket-work",
+                                  "jersey-basketball", "jersey-rugby", "jersey-soccer"]
 
 
 def test_kinds_and_catalogues_read_their_paths_on_every_call(monkeypatch, tmp_path):
@@ -437,6 +443,23 @@ def test_unmet_code_from_the_check_is_never_repaired(monkeypatch, tmp_path):
     assert r["codes"] == ["shoulder_seam"] and (r["next"], r["next_code"]) == ("repair", "shoulder_seam")
 
 
+def test_unmet_code_gets_its_own_plain_reason(monkeypatch, tmp_path):
+    """A known code whose `needs` the style lacks is not "a fault that matches no known reason code": the review says
+    the flag does not apply to this style. A fault with no code at all keeps the old words."""
+    from studio import review
+
+    brain = _ReviewBrain("Shoulder seam", "shoulder_seam")
+    r, _ = _checks_env(monkeypatch, tmp_path, ZIP, brain)  # the zip's shoulder is not confirmed
+    assert r["reason"] == review.NOT_FOR_STYLE == "The AI flagged something that doesn't apply to this style."
+    assert r["complete"] is False and r["next"] == "flag" and r["codes"] == []
+    brain = _ReviewBrain("Shoulder seam", "no_such_code")
+    r, _ = _checks_env(monkeypatch, tmp_path, ZIP, brain)  # an unknown code: dropped by the brain task
+    assert r["reason"] == "The AI visual review found a fault that matches no known reason code."
+    both = {"lines": [{"ok": False, "code": None, "unmet_code": "zip"}, {"ok": False, "code": None}]}
+    assert review._incomplete({"result": "pass"}, both) == (
+        "The AI visual review found a fault that matches no known reason code.")  # one line has no code at all
+
+
 def test_run_checks_asks_in_the_kind_words(monkeypatch, tmp_path):
     """The live path passes the shot's kind: a hoodie's review prompt names the hoodie and offers the kind's codes."""
     brain = _ReviewBrain("zz no line", "hands")
@@ -463,6 +486,18 @@ def test_kind_scope_reaches_only_its_kind(monkeypatch, tmp_path):
                                             "prompt_text": "The hem sits level all the way around the body."}]}),
                      encoding="utf-8")
     assert "The hem sits level" not in compiler.compile_spec(build_spec(OVERSIZED)).prompts["paragraph"]
+    # the tee half: a hoodie rule reaches no tee, jacket or jersey; a tee rule reaches the tees only
+    rule = {"status": "active", "applies_to": "hoodie", "prompt_text": "The hem sits level all the way around the body."}
+    rules.write_text(json.dumps({"rules": [rule]}), encoding="utf-8")
+    for cid, fabric in (("tee-boxy", "heavyweight-jersey"), ("jacket-work", "cotton-canvas"),
+                        ("jersey-rugby", "rugby-knit")):
+        answers = {"catalogue": cid, "colour": "washed-black", "fabric": fabric, "recipe": "packshot-front",
+                   "decoration": "none"}
+        assert "The hem sits level" not in compiler.compile_spec(build_spec(answers)).prompts["paragraph"], cid
+        rules.write_text(json.dumps({"rules": [{**rule, "applies_to": kind_of(load_catalogue(cid))["id"]}]}),
+                         encoding="utf-8")
+        assert "The hem sits level" in compiler.compile_spec(build_spec(answers)).prompts["paragraph"], cid
+        rules.write_text(json.dumps({"rules": [rule]}), encoding="utf-8")
 
 
 def _qa_cli(monkeypatch, tmp_path, answers: dict, *fail: str) -> tuple[int, list[str], list]:
@@ -510,7 +545,8 @@ def test_code_words_from_data():
     assert library.change_label("drawcord_shape") == "Fix the drawcords"
     assert not hasattr(library, "CODE_WORDS")
     words = {c: r["words"] for c, r in _brand("repairs.json")["codes"].items()}
-    assert words == _snapshot()["code_words"]  # every code has its words, as library.CODE_WORDS had them
+    assert {c: words[c] for c in _snapshot()["code_words"]} == _snapshot()["code_words"]  # as library.CODE_WORDS had them
+    assert all(isinstance(w, str) and w for w in words.values())  # and every later code has its words too
 
 
 def test_article_is_public():

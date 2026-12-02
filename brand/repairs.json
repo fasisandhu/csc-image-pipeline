@@ -1,5 +1,5 @@
 {
-  "_note": "QA reason codes. fix: repair (one-change edit), finish (free post-process), regenerate. words: the code in plain words for the Review tab (\"Fix the zip\"). needs: the catalogue part a code repairs, as a construction key or a top-level field; the code applies only to a style that has it confirmed (pipeline.garments.code_applies). Rejection notes from the user become new codes or prompt rules.",
+  "_note": "QA reason codes. fix: repair (one-change edit), finish (free post-process), regenerate. words: the code in plain words for the Review tab (\"Fix the zip\"). needs: the catalogue part a code repairs, as a construction key or a top-level field; the code applies only to a style that has it confirmed (pipeline.garments.code_applies). instruction_no_pockets: the wording of a code for a style with no confirmed pockets (garments.has_pockets). Rejection notes from the user become new codes or prompt rules.",
   "codes": {
     "drawcord_shape": {
       "fix": "repair",
@@ -46,7 +46,8 @@
     "hands": {
       "fix": "repair",
       "words": "the hands",
-      "instruction": "the hands: natural hands with five fingers each, clearly separate from the pocket"
+      "instruction": "the hands: natural hands with five fingers each, clearly separate from the pocket",
+      "instruction_no_pockets": "the hands: natural hands with five fingers each"
     },
     "unintended_text": {
       "fix": "repair",
@@ -93,6 +94,36 @@
     "colour_drift": {
       "fix": "finish",
       "words": "the colour shade"
+    },
+    "collar_shape": {
+      "fix": "repair",
+      "needs": "collar",
+      "words": "the collar",
+      "instruction": "the collar: {collar}, even in width and symmetrical on both sides"
+    },
+    "cuff_width": {
+      "fix": "repair",
+      "needs": "cuffs",
+      "words": "the cuffs",
+      "instruction": "the cuffs: {cuffs}, even in width on both sleeves"
+    },
+    "trim_width": {
+      "fix": "repair",
+      "needs": "trims",
+      "words": "the trims",
+      "instruction": "the trims: {trims}, even in width and distinct from the body"
+    },
+    "panel_shape": {
+      "fix": "repair",
+      "needs": "panels",
+      "words": "the side panels",
+      "instruction": "the side panels: {panels}, even and matching on both sides"
+    },
+    "mesh_texture": {
+      "fix": "repair",
+      "needs": "fabric_texture",
+      "words": "the mesh texture",
+      "instruction": "the fabric: {fabric_texture}, with the mesh texture visible across the whole body"
     }
   },
   "limits": {

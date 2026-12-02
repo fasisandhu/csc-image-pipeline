@@ -459,7 +459,8 @@ def questions(body: AnswersIn):
     colour = body.answers.get("colour")
     said = _custom_problem("colour", colour) if _type_ok("colour", colour) and "colour" not in answers else None
     return {"sections": [asdict(s) for s in resolve(answers)], "missing": missing(answers),
-            "problems": {"colour": said} if said else {}}
+            "problems": {"colour": said} if said else {},
+            "styles": {cid: garments.style_info(cat) for cid, cat in garments.catalogues().items()}}
 
 
 @app.post("/api/brief")
@@ -480,6 +481,7 @@ def preview(body: AnswersIn):
     return {"shot_id": c.shot_id, "prompt": c.prompts["paragraph"], "warnings": warnings,
             **{k: est[k] for k in ("base_usd", "worst_usd", "action", "reason", "tier")},
             "needs_anchor": needs_anchor(answers), "takes_sketch": takes_sketch(answers),
+            "style_note": garments.style_info(garments.load_catalogue(answers["catalogue"]))["note"],
             "production_note": PRODUCTION_NOTE if client_logo else None}
 
 

@@ -187,7 +187,10 @@ def test_fabric_section_follows_style(fabric_style):
 
     gsm, fabric = sec({}, "gsm"), sec({}, "fabric")
     assert gsm.visible and [o.id for o in gsm.options] == ["320", "380", "450"] and not fabric.visible
-    assert [(o.id, o.label, o.sub) for o in fabric.options] == [("zz-canvas", "zz canvas", "")]  # brief pre-fill
+    # brief pre-fill: every fabric style's options (read from the data), first-seen order, no looks
+    every = list(dict.fromkeys(o["id"] for c in garments.catalogues().values() if weight_key(c) == "fabric"
+                               for o in weight_options(c)))
+    assert "zz-canvas" in every and [o.id for o in fabric.options] == every and {o.sub for o in fabric.options} == {""}
     chosen = {"catalogue": "zz-canvas"}
     assert not sec(chosen, "gsm").visible and sec(chosen, "gsm").options == []
     fabric = sec(chosen, "fabric")
@@ -272,7 +275,9 @@ def test_brief_keeps_the_fabric_as_text_and_drops_the_other_weight(fabric_style)
     brain = Brain({"catalogue": "zz-canvas", "fabric": "zz-canvas", "gsm": "450"})
     r = read_brief("a zz canvas coat", brain)
     assert r["answers"] == {"catalogue": "zz-canvas", "fabric": "zz-canvas"}  # gsm judged with the style: dropped
-    assert '- fabric: one of ["zz-canvas"]' in brain.prompts[0]  # no style yet: every style's fabrics
+    every = list(dict.fromkeys(o["id"] for c in garments.catalogues().values() if weight_key(c) == "fabric"
+                               for o in weight_options(c)))
+    assert "- fabric: one of " + json.dumps(every) in brain.prompts[0]  # no style yet: every style's fabrics
     r = read_brief("450 gsm", Brain({"gsm": "450", "fabric": "zz-canvas"}), {"catalogue": "pullover-oversized"})
     assert r["answers"] == {"catalogue": "pullover-oversized", "gsm": 450}
 

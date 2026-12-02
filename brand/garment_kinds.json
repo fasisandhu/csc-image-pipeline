@@ -1,5 +1,5 @@
 {
-  "_note": "Garment kinds. Every catalogue/*.json names one in \"kind\"; the code reads a kind's wording from here instead of naming a garment. The hoodie entry copies today's code word for word (tests/snapshots/hoodie.json pins it). construction_keys: catalogue construction parts, in prompt order. checklist_tags: brand/qa_checklist.json \"when\" tags this kind supplies. repair_codes: the brand/repairs.json codes this kind uses. recipes: per-recipe overrides of brand/recipes.json (must_show, pose). logo.assumed_cm: the chest width used for logo scale while a style's measurement is TODO. alt_weight.gsm: the weight words in alt text.",
+  "_note": "Garment kinds. Every catalogue/*.json names one in \"kind\"; the code reads a kind's wording from here instead of naming a garment. The hoodie entry copies today's code word for word (tests/snapshots/hoodie.json pins it). construction_keys: catalogue construction parts, in prompt order. checklist_tags: brand/qa_checklist.json \"when\" tags this kind supplies. repair_codes: the brand/repairs.json codes this kind uses. recipes: per-recipe overrides of brand/recipes.json (must_show, pose). logo.assumed_cm: the chest width used for logo scale while a style's measurement is TODO. alt_weight.gsm or alt_weight.fabric: the weight words in alt text. drawing: the builder's page symbol, unless a catalogue entry names its own. _confirm: values used before the factory confirms them.",
   "kinds": {
     "hoodie": {
       "label": "Hoodies",
@@ -109,6 +109,319 @@
         "rule_example": "The hood stands up in a full, rounded shape."
       },
       "drawing": "#h-classic"
+    },
+    "tee": {
+      "label": "Tees",
+      "noun": "tee",
+      "plural": "tees",
+      "fabric_fallback": null,
+      "texture": "jersey",
+      "construction_keys": [
+        "collar",
+        "cuffs",
+        "seams"
+      ],
+      "checklist_tags": [],
+      "repair_codes": [
+        "shoulder_seam",
+        "collar_shape",
+        "cuff_width",
+        "hands",
+        "unintended_text",
+        "logo_text",
+        "logo_shape",
+        "logo_colour",
+        "logo_size",
+        "drape_too_thin",
+        "face",
+        "framing",
+        "colour_wrong",
+        "colour_drift"
+      ],
+      "negatives": [
+        "unintended text, letters or logos",
+        "extra or fused fingers"
+      ],
+      "ref_roles": {
+        "anchor": "the exact garment; match colour, collar and hem",
+        "layout": "a rough layout sketch; use only its framing and pose, and take every seam, the shoulder construction, the collar and all other garment details from the text, not from this sketch"
+      },
+      "segment": {
+        "subject": "the T-shirt",
+        "worn": "the T-shirt the person is wearing",
+        "parts": "each part as a separate entry: (1) body including collar, (2) left sleeve including any cuff, (3) right sleeve including any cuff",
+        "worn_excludes": "skin, hands, face, hair, trousers and background"
+      },
+      "logo": {
+        "scale_measure": "chest_width",
+        "scale_words": "chest width",
+        "assumed_cm": 60,
+        "panel": "the torso panel between the two armhole seams, excluding sleeves and collar",
+        "occluders": "hands",
+        "front_placements": [
+          "left chest",
+          "centre chest"
+        ]
+      },
+      "creases": "Natural creases at the waist and where the sleeves meet the body.",
+      "alt_weight": {
+        "fabric": "{fabric}"
+      },
+      "recipes": {
+        "packshot-front": {
+          "purpose": "Front ghost-mannequin packshot of a single tee for the product page, body shape filled out, laid straight and symmetrical so the collar, both sleeves and the hem read clearly, with the whole shape easy to read at a glance",
+          "must_show": [
+            "the collar",
+            "the sleeve ends and hem"
+          ]
+        },
+        "packshot-back": {
+          "purpose": "Back ghost-mannequin packshot of a single tee for the product page, body shape filled out, laid straight and symmetrical so the back panel, the collar and the hem read clearly, with the whole shape easy to read at a glance",
+          "must_show": [
+            "the full back panel",
+            "the collar"
+          ]
+        },
+        "on-model-front": {
+          "purpose": "On-model front view for the product page, showing how the tee sits on the body at the shoulders, chest and hem, with the fit and the fall of the fabric easy to read",
+          "must_show": [
+            "the shoulder seams",
+            "the collar"
+          ]
+        },
+        "on-model-back": {
+          "purpose": "On-model back view for the product page, showing how the tee sits across the shoulders and back and falls at the hem, with the fit and the fall of the fabric easy to read",
+          "must_show": [
+            "the full back panel"
+          ]
+        },
+        "flat-lay": {
+          "purpose": "Flat lay of a single tee for the product page, laid straight and symmetrical on the surface, the sleeves relaxed at the sides and the collar and hem lying flat, with the whole shape easy to read at a glance",
+          "must_show": [
+            "the collar",
+            "the sleeve ends and hem"
+          ]
+        }
+      },
+      "brain": {
+        "rule_example": "The collar lies flat in an even, rounded line."
+      },
+      "drawing": "#t-tee",
+      "_confirm": [
+        "logo.assumed_cm: the hoodie working value; replace with the factory's chest width"
+      ]
+    },
+    "jacket": {
+      "label": "Jackets",
+      "noun": "jacket",
+      "plural": "jackets",
+      "fabric_fallback": null,
+      "texture": "fabric",
+      "construction_keys": [
+        "closure",
+        "collar",
+        "padding",
+        "trims",
+        "pockets",
+        "seams"
+      ],
+      "checklist_tags": [],
+      "repair_codes": [
+        "shoulder_seam",
+        "collar_shape",
+        "trim_width",
+        "hands",
+        "unintended_text",
+        "logo_text",
+        "logo_shape",
+        "logo_colour",
+        "logo_size",
+        "drape_too_thin",
+        "face",
+        "framing",
+        "colour_wrong",
+        "colour_drift"
+      ],
+      "negatives": [
+        "unintended text, letters or logos",
+        "extra or fused fingers"
+      ],
+      "ref_roles": {
+        "anchor": "the exact garment; match colour, collar, trims and front closure",
+        "layout": "a rough layout sketch; use only its framing and pose, and take every seam, the shoulder construction, the collar, the front closure and all other garment details from the text, not from this sketch"
+      },
+      "segment": {
+        "subject": "the jacket",
+        "worn": "the jacket the person is wearing",
+        "parts": "each part as a separate entry: (1) body including collar, (2) left sleeve including cuff, (3) right sleeve including cuff",
+        "worn_excludes": "skin, hands, face, hair, any garment worn under the jacket, trousers and background"
+      },
+      "logo": {
+        "scale_measure": "chest_width",
+        "scale_words": "chest width",
+        "assumed_cm": 60,
+        "panel": "the torso panel between the two armhole seams, excluding sleeves and collar",
+        "occluders": "hands",
+        "front_placements": [
+          "left chest",
+          "centre chest"
+        ]
+      },
+      "creases": "Natural creases at the elbows and waist.",
+      "alt_weight": {
+        "fabric": "{fabric}"
+      },
+      "recipes": {
+        "packshot-front": {
+          "purpose": "Front ghost-mannequin packshot of a single jacket for the product page, body shape filled out, laid straight and symmetrical so the collar, the front closure, both cuffs and the hem read clearly, with the whole shape easy to read at a glance",
+          "must_show": [
+            "the front closure",
+            "the collar",
+            "the cuffs and hem"
+          ]
+        },
+        "packshot-back": {
+          "purpose": "Back ghost-mannequin packshot of a single jacket for the product page, body shape filled out, laid straight and symmetrical so the back panel, the collar and the hem read clearly, with the whole shape easy to read at a glance",
+          "must_show": [
+            "the full back panel",
+            "the collar"
+          ]
+        },
+        "on-model-front": {
+          "purpose": "On-model front view for the product page, showing how the jacket sits on the body at the shoulders, chest and hem, with the fit and the fall of the fabric easy to read",
+          "must_show": [
+            "the shoulder seams",
+            "the front closure"
+          ]
+        },
+        "on-model-back": {
+          "purpose": "On-model back view for the product page, showing how the jacket sits across the shoulders and back and falls at the hem, with the fit and the fall of the fabric easy to read",
+          "must_show": [
+            "the full back panel",
+            "the collar"
+          ]
+        },
+        "flat-lay": {
+          "purpose": "Flat lay of a single jacket for the product page, laid straight and symmetrical on the surface, the front closed, the sleeves relaxed at the sides and the collar and hem lying flat, with the whole shape easy to read at a glance",
+          "must_show": [
+            "the front closure",
+            "the collar",
+            "the cuffs and hem"
+          ]
+        }
+      },
+      "brain": {
+        "rule_example": "The collar lies flat and even on both sides."
+      },
+      "drawing": "#j-jacket",
+      "_confirm": [
+        "logo.assumed_cm: the hoodie working value; replace with the factory's chest width"
+      ]
+    },
+    "jersey": {
+      "label": "Jerseys",
+      "noun": "jersey",
+      "plural": "jerseys",
+      "fabric_fallback": null,
+      "texture": "fabric",
+      "construction_keys": [
+        "collar",
+        "sleeves",
+        "panels",
+        "seams"
+      ],
+      "checklist_tags": [],
+      "repair_codes": [
+        "shoulder_seam",
+        "collar_shape",
+        "panel_shape",
+        "mesh_texture",
+        "hands",
+        "unintended_text",
+        "logo_text",
+        "logo_shape",
+        "logo_colour",
+        "logo_size",
+        "face",
+        "framing",
+        "colour_wrong",
+        "colour_drift"
+      ],
+      "negatives": [
+        "unintended text, letters or logos",
+        "extra or fused fingers"
+      ],
+      "ref_roles": {
+        "anchor": "the exact garment; match colour, collar and hem",
+        "layout": "a rough layout sketch; use only its framing and pose, and take every seam, the shoulder construction, the collar and all other garment details from the text, not from this sketch"
+      },
+      "segment": {
+        "subject": "the jersey",
+        "worn": "the jersey the person is wearing",
+        "parts": "each part as a separate entry: (1) body including collar, (2) any sleeves",
+        "worn_excludes": "skin, hands, face, hair, trousers and background"
+      },
+      "logo": {
+        "scale_measure": "chest_width",
+        "scale_words": "chest width",
+        "assumed_cm": 60,
+        "panel": "the torso panel between the two armhole seams, excluding sleeves and collar",
+        "occluders": "hands",
+        "front_placements": [
+          "left chest",
+          "centre chest"
+        ]
+      },
+      "creases": "Natural creases at the waist and across the chest.",
+      "alt_weight": {
+        "fabric": "{fabric}"
+      },
+      "recipes": {
+        "packshot-front": {
+          "purpose": "Front ghost-mannequin packshot of a single jersey for the product page, body shape filled out, laid straight and symmetrical so the collar, the body and the hem read clearly, with the fabric smooth and evenly lit from the neckline down to the hem, and the whole shape easy to read at a glance",
+          "must_show": [
+            "the collar",
+            "the body and hem"
+          ]
+        },
+        "packshot-back": {
+          "purpose": "Back ghost-mannequin packshot of a single jersey for the product page, body shape filled out, laid straight and symmetrical so the back panel, the collar and the hem read clearly, with the fabric smooth and evenly lit from the neckline down to the hem, and the whole shape easy to read at a glance",
+          "must_show": [
+            "the full back panel",
+            "the collar"
+          ]
+        },
+        "on-model-front": {
+          "purpose": "On-model front view for the product page, showing how the jersey sits on the body at the shoulders, chest and hem, with the fit and the fall of the fabric easy to read",
+          "must_show": [
+            "the shoulders",
+            "the collar"
+          ]
+        },
+        "on-model-back": {
+          "purpose": "On-model back view for the product page, showing how the jersey sits across the shoulders and back and falls at the hem, with the fit and the fall of the fabric easy to read",
+          "must_show": [
+            "the full back panel"
+          ]
+        },
+        "flat-lay": {
+          "purpose": "Flat lay of a single jersey for the product page, laid straight and symmetrical on the surface, the collar and hem lying flat and the body smooth and evenly spread from the neckline down to the hem, with a little space around every edge and the whole shape easy to read at a glance",
+          "must_show": [
+            "the collar",
+            "the body and hem"
+          ]
+        },
+        "decoration-closeup": {
+          "purpose": "Close-up of the decoration on a jersey, showing its stitch or print texture and the surrounding {texture}, framed square on so its edges and any text read clearly against the garment"
+        }
+      },
+      "brain": {
+        "rule_example": "The jersey hem sits level all the way around the body."
+      },
+      "drawing": "#s-jersey",
+      "_confirm": [
+        "logo.assumed_cm: the hoodie working value; replace with the factory's chest width"
+      ]
     }
   }
 }

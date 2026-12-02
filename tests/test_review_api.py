@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from pipeline import compile as compiler
-from pipeline import finish, ledger, qa
+from pipeline import finish, garments, ledger, qa
 from pipeline import specs as specs_mod
 from pipeline.compile import WORD_RANGE, compile_spec, load_json
 from pipeline.specs import build_spec
@@ -432,7 +432,8 @@ def test_draft_rule_one_positive_sentence_and_known_scope():
     brain.answer = {"prompt_text": '  "The hood stands up\n in a full, rounded shape."  ', "applies_to": "zip"}
     assert draft_rule("hood flat", brain) == {"prompt_text": "The hood stands up in a full, rounded shape.",
                                               "applies_to": "zip"}
-    assert rule_scopes() == ["all", "packshot", "on_model", "hoodie", "pullover-classic", "pullover-oversized", "zip"]
+    assert rule_scopes() == ["all", "packshot", "on_model", *garments.kinds(), *garments.catalogues()]
+    assert {"hoodie", "tee", "jacket", "jersey", "zip", "tee-boxy"} <= set(rule_scopes())
     for text in (" ".join(["word"] * 41), "Show the hood. Make it big.", "Do not show a flat hood.",
                  "Never flatten the hood.", "", None, 42):
         brain.answer = {"prompt_text": text, "applies_to": "all"}

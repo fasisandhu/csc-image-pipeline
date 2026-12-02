@@ -47,6 +47,8 @@ def repair_prompt(code: str, spec: dict) -> tuple[str, list[str]]:
             "scale_words": kind["logo"]["scale_words"]}
     refs: list[str] = []
     template, decorated = rule["instruction"], False
+    if "instruction_no_pockets" in rule and not garments.has_pockets(cat, kind):  # no pocket to name
+        template = rule["instruction_no_pockets"]
     deco = next((d for d in shot.get("decoration", []) if d.get("render_mode") == "generate_and_verify"), None)
     if deco is not None:
         design = design_for(deco["artwork"]) or {}

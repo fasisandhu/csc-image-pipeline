@@ -21,7 +21,7 @@ from pathlib import Path
 
 from .designs import NOT_CONFIRMED, design_for, is_client, is_raster, ref_png
 from .garments import (CompileError, article, checklist_tags, construction_parts, is_missing, kind_of,
-                       load_catalogue)
+                       load_catalogue, weight_key, weight_option)
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS_DIR = ROOT / "specs"                      # hand-written specs (tracked): never a client's
@@ -136,11 +136,16 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
     kind = kind_of(cat)
     roles = ref_roles(kind)
     colour = resolve_colour(g["colour"])
-    if g["gsm"] not in cat["gsm_options"]:
-        raise CompileError(f"{g['gsm']} GSM not offered for {cat['id']}")
-    weight_look = cat["weight_look"][str(g["gsm"])]
-    fabric = next((f for f in (cat.get("fabric"), kind.get("fabric_fallback")) if not is_missing(f)), "")
-    weight = f"{g['gsm']} GSM {fabric}" if fabric else f"{g['gsm']} GSM"
+    by_gsm = weight_key(cat) == "gsm"
+    option = weight_option(cat, g)  # the GSM or named fabric the style offers; anything else is refused
+    if by_gsm:
+        weight_look = cat["weight_look"][str(g["gsm"])]
+        fabric = next((f for f in (cat.get("fabric"), kind.get("fabric_fallback")) if not is_missing(f)), "")
+        weight = f"{g['gsm']} GSM {fabric}" if fabric else f"{g['gsm']} GSM"
+        look_sentence, flux_look = f"The fabric {weight_look}", f"fabric {weight_look}"
+    else:  # a named fabric: its name is the weight, its look a noun phrase
+        weight, weight_look = option["label"], option["look"]
+        look_sentence, flux_look = f"The fabric is {weight_look}", f"fabric is {weight_look}"
 
     for key in ("fit", "shoulder"):
         if is_missing(cat.get(key)):
@@ -158,7 +163,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
 
     garment_text = " ".join(filter(None, [
         _sentence(f"The garment is {article(cat['style_name'])} {cat['style_name'].lower()} in {weight}" + (f": {fit}" if fit else "")),
-        _sentence(f"The fabric {weight_look}"),
+        _sentence(look_sentence),
         _sentence(f"The colour is {colour_text}"),
         _sentence(f"Construction: {_join(construction, '; ')}"),
     ]))
@@ -263,7 +268,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
 
     flux = {
         "subject": shot["purpose"] + (f"; worn by {cast_desc}, {m['pose']}" if cast_desc else ""),
-        "garment": f"{cat['style_name'].lower()}, {weight}, {fit}; fabric {weight_look}; "
+        "garment": f"{cat['style_name'].lower()}, {weight}, {fit}; {flux_look}; "
                    f"colour {colour_text}; {'; '.join(construction)}",
         "decoration": " ".join(deco_text),
         "scene": shot["background"],
@@ -280,7 +285,9 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
         active.add("decoration")
     if has_logo:
         active.add("logo")
-    fill = {"shoulder": shoulder or "unknown", "gsm": g["gsm"], "weight_look": weight_look,
+    weight_fill = ({"gsm": g["gsm"], "weight_look": weight_look} if by_gsm
+                   else {"fabric_name": option["label"], "fabric_look": option["look"]})
+    fill = {"shoulder": shoulder or "unknown", **weight_fill,
             "colour_name": colour["name"], "colour_hex": hex_, "cast": m.get("cast", "")}
     qa = [i["text"].format(**fill) for i in checklist["items"] if i["when"] in active]
     qa += [f"Shows: {x}" for x in shot.get("must_show", [])]

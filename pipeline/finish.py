@@ -178,7 +178,11 @@ def alt_text(spec: dict) -> str:
     shot = spec["shot"]
     g = shot["garment"]
     cat = garments.load_catalogue(g["catalogue"])
-    weight = garments.kind_of(cat)["alt_weight"]["gsm"].format(gsm=g["gsm"])
+    words = garments.kind_of(cat)["alt_weight"]
+    if garments.weight_key(cat) == "gsm":
+        weight = words["gsm"].format(gsm=g["gsm"])
+    else:
+        weight = words["fabric"].format(fabric=garments.weight_option(cat, g)["label"])
     colour = resolve_colour(g["colour"])["name"]
     parts = [f"{colour} {cat['style_name'].lower()} in {weight}"]
     for d in shot.get("decoration", []):

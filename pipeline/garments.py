@@ -1,6 +1,10 @@
 """Garment kinds: every catalogue entry names a kind, and brand/garment_kinds.json holds each kind's wording (its
 reference roles, segmentation target, logo geometry, checklist tags, repair codes and recipe overrides).
 
+A style's weight is a GSM (gsm_options with weight_look) or a named fabric option (fabric_options); weight_key,
+weight_options, weight_value and weight_token are the one reading of it. A shot id and an anchor file name carry its
+token: the GSM number, or the fabric option id.
+
 Readers use CATALOGUE_DIR and KINDS_PATH at call time, so a test can point them at a temporary folder. Nothing is
 cached: an edited file counts on the next call.
 """
@@ -105,6 +109,76 @@ def logo_scale(cat: dict, kind: dict) -> tuple[float, bool]:
     if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
         return float(value), False
     return float(logo["assumed_cm"]), True
+
+
+WEIGHT_KEYS = ("gsm", "fabric")  # the answer and spec garment keys a weight can take
+_FABRIC_ID = re.compile(r"[a-z][a-z0-9-]*")  # a fabric option id: no "_", never all digits (it goes into file names)
+
+
+def weight_key(cat: dict) -> str:
+    """"gsm" for a style sold by GSM (gsm_options with weight_look), "fabric" for one sold by named fabric options
+    (fabric_options). A catalogue gives exactly one of them; neither or both raises CompileError."""
+    has = [key for key, field in (("gsm", "gsm_options"), ("fabric", "fabric_options")) if cat.get(field)]
+    if len(has) != 1:
+        raise CompileError(f"catalogue {cat.get('id')!r}: give gsm_options or fabric_options, not both")
+    return has[0]
+
+
+def weight_options(cat: dict) -> list[dict]:
+    """The style's weights in catalogue order, each {"id", "value", "label", "look"}: a GSM's id is its number as text
+    and its value the number; a fabric option's id and value are its id, its label its name. A fabric id that is not
+    lower-case letters, digits and hyphens starting with a letter raises CompileError."""
+    if weight_key(cat) == "gsm":
+        looks = cat.get("weight_look") or {}
+        return [{"id": str(g), "value": g, "label": f"{g} GSM", "look": looks.get(str(g), "")}
+                for g in cat["gsm_options"]]
+    out = []
+    for f in cat["fabric_options"]:
+        if not isinstance(f.get("id"), str) or not _FABRIC_ID.fullmatch(f["id"]):
+            raise CompileError(f"catalogue {cat.get('id')!r}: fabric id {f.get('id')!r} must be lower-case letters, "
+                               "digits and hyphens, starting with a letter")
+        out.append({"id": f["id"], "value": f["id"], "label": f["name"], "look": f["look"]})
+    return out
+
+
+def weight_value(cat: dict, garment: dict) -> int | str:
+    """The garment's weight (a spec garment, or answers): its "gsm" or "fabric", whichever the style is sold by, and
+    one the style offers. Both keys, the other key alone, or a weight not offered raise CompileError."""
+    if all(k in garment for k in WEIGHT_KEYS):
+        raise CompileError("give gsm or fabric, not both")
+    key = weight_key(cat)
+    if key not in garment:
+        raise CompileError(f"give {key} for {cat.get('id')}")
+    v = garment[key]
+    if key == "gsm":
+        if v not in cat["gsm_options"]:
+            raise CompileError(f"{v} GSM not offered for {cat.get('id')}")
+        return v
+    if not isinstance(v, str) or v not in [o["id"] for o in weight_options(cat)]:
+        raise CompileError(f"fabric {v!r} not offered for {cat.get('id')}")
+    return v
+
+
+def weight_token(cat: dict, garment: dict) -> str:
+    """The weight's part of a shot id and an anchor file name: the GSM as a whole number ("450", from 450, 450.0 or
+    "450"), or the fabric option id (only one the style offers). Only the style's own key is read, so a left-over
+    answer for the other weight never changes it."""
+    key = weight_key(cat)
+    if key == "fabric":
+        return weight_value(cat, {"fabric": garment.get("fabric")})
+    v = garment.get("gsm")
+    try:
+        if isinstance(v, bool):
+            raise ValueError(v)
+        return str(int(float(v) if isinstance(v, str) else v))
+    except (TypeError, ValueError):
+        raise CompileError(f"{v} GSM not offered for {cat.get('id')}") from None
+
+
+def weight_option(cat: dict, garment: dict) -> dict:
+    """The weight_options entry of the garment's weight (weight_value checks it first)."""
+    value = weight_value(cat, garment)
+    return next(o for o in weight_options(cat) if o["value"] == value)
 
 
 def checklist_tags(cat: dict, kind: dict) -> set[str]:

@@ -234,9 +234,22 @@ def _normal(answers: dict) -> dict:
     return {**answers, "gsm": int(answers["gsm"])} if "gsm" in answers else answers  # option id "450" -> 450
 
 
+def drop_other_weight(answers: dict) -> dict:
+    """The answers without the weight the chosen style is not sold by (a left-over "fabric" on a GSM style, or "gsm"
+    on a named-fabric style): dropped, never refused, so it never reaches a spec or a shot id. With no known style,
+    the answers as they are."""
+    try:
+        key = garments.weight_key(garments.load_catalogue(answers.get("catalogue")))
+    except CompileError:
+        return dict(answers)
+    return {k: v for k, v in answers.items() if k not in garments.WEIGHT_KEYS or k == key}
+
+
 def checked(answers: dict) -> dict:
     """Complete answers, every one a valid choice; otherwise BadAnswers naming the first field that is not (a custom
-    colour says what is wrong with it, in plain words)."""
+    colour says what is wrong with it, in plain words). An answer for the weight the style does not use is dropped
+    first."""
+    answers = drop_other_weight(answers)
     for k, v in answers.items():  # types first: the question resolver expects scalars
         if not _type_ok(k, v):
             raise BadAnswers(f"invalid answer for {k}")
@@ -255,8 +268,9 @@ def _custom_problem(key: str, value) -> str | None:
 
 
 def usable(answers: dict) -> dict:
-    """The valid part of in-progress answers. Repeats: a value may depend on one just dropped."""
-    clean = {k: v for k, v in answers.items() if _type_ok(k, v)}
+    """The valid part of in-progress answers. Repeats: a value may depend on one just dropped. An answer for the
+    weight the style does not use is dropped first."""
+    clean = {k: v for k, v in drop_other_weight(answers).items() if _type_ok(k, v)}
     while bad := [k for k, v in clean.items() if not valid_value(k, v, clean)]:
         for k in bad:
             del clean[k]
@@ -266,13 +280,17 @@ def usable(answers: dict) -> dict:
 def needs_anchor(answers: dict) -> bool:
     """True when this shot needs an approved reference packshot that does not exist yet.
     Preview reports it; POST /api/jobs refuses a final until the packshot exists (design call C1)."""
-    return (answers["recipe"] != "packshot-front"
-            and find_anchor(answers["catalogue"], answers["colour"], answers["gsm"]) is None)
+    if answers["recipe"] == "packshot-front":
+        return False
+    cat = garments.load_catalogue(answers["catalogue"])
+    return find_anchor(answers["catalogue"], answers["colour"], garments.weight_token(cat, answers)) is None
 
 
 def anchor_answers(answers: dict) -> dict:
-    """The plain front packshot of the same garment: the shot that becomes the missing anchor."""
-    return {**{k: answers[k] for k in ("purpose", "catalogue", "colour", "gsm")},
+    """The plain front packshot of the same garment (its style's weight, GSM or fabric): the shot that becomes the
+    missing anchor."""
+    key = garments.weight_key(garments.load_catalogue(answers["catalogue"]))
+    return {**{k: answers[k] for k in ("purpose", "catalogue", "colour", key)},
             "recipe": "packshot-front", "decoration": "none"}
 
 
@@ -822,7 +840,8 @@ def recheck(job_id: int):
 def approve_anchor(job_id: int, body: AnchorIn, user: str = Depends(current_user)):
     """Approve the latest image as its colour's reference packshot: only a plain packshot-front final made without a
     sketch, still in out/finals; from "needs_person" only with a note. Written as
-    refs/anchors/<catalogue>_<colour_id>_<gsm>_front.png; an existing one needs replace. The file and its two ledger
+    refs/anchors/<catalogue>_<colour_id>_<weight token>_front.png (the GSM, or the fabric option id); an existing one
+    needs replace. The file and its two ledger
     records (approved, anchor_approved) are one step: if any fails, the earlier file and the review are put back."""
     note = body.note.strip()
     with closing(db.connect()) as conn:

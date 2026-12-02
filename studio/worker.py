@@ -51,7 +51,7 @@ from typing import Callable
 from pipeline import finish, generate, ledger, logo, qa, repair, router
 from pipeline.compile import ROOT, Compiled, compile_spec, load_json
 from pipeline.designs import is_raster
-from pipeline.garments import kind_for_spec
+from pipeline.garments import kind_for_spec, load_catalogue, weight_token
 from pipeline.specs import colour_id, load_recipes
 
 from . import db, review
@@ -115,19 +115,24 @@ def _in_finals(path: Path) -> bool:
     return path.is_file() and path.resolve().is_relative_to(FINALS_DIR.resolve())
 
 
+def _garment_key(g: dict) -> tuple[str, str, str]:
+    """(catalogue, colour id, weight token) of a spec's garment: what an anchor is the reference packshot of."""
+    return g["catalogue"], colour_id(g["colour"]), weight_token(load_catalogue(g["catalogue"]), g)
+
+
 def anchor_source(spec: dict) -> Path | None:
     """The render recorded by the latest `anchor_approved` event for this shot's garment (catalogue, colour,
-    GSM): the real logo is composited onto it. None when there is none, or that render is gone or no longer
-    in out/finals (e.g. moved to out/reject since)."""
-    g = spec["shot"]["garment"]
-    want = (g["catalogue"], colour_id(g["colour"]), int(g["gsm"]))
+    weight token: the GSM, or the fabric option id): the real logo is composited onto it. None when there is none,
+    or that render is gone or no longer in out/finals (e.g. moved to out/reject since)."""
+    want = _garment_key(spec["shot"]["garment"])
     for event in reversed([e for e in ledger.entries() if e.get("event") == "anchor_approved"]):
         src = ledger.find(event.get("file", ""))
         try:
             sg = json.loads(qa.spec_path(src["shot_id"]).read_text(encoding="utf-8"))["shot"]["garment"]
-        except (TypeError, KeyError, FileNotFoundError, ValueError):
-            continue  # not a logged render with a spec: not a source
-        if (sg["catalogue"], colour_id(sg["colour"]), int(sg["gsm"])) == want:
+            got = _garment_key(sg)
+        except (TypeError, KeyError, FileNotFoundError, ValueError):  # CompileError is a ValueError
+            continue  # not a logged render with a spec of a known style: not a source
+        if got == want:
             path = ROOT / src["file"]
             return path if _in_finals(path) else None
     return None

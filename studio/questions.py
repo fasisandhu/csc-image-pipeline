@@ -11,8 +11,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pipeline import garments
 from pipeline.colour import hex_to_rgb, srgb_to_lab
-from pipeline.compile import ROOT, load_json
+from pipeline.compile import load_json
 from pipeline.designs import client_designs
 from pipeline.specs import load_recipes
 
@@ -52,11 +53,7 @@ class Section:
 
 
 def _catalogues() -> dict[str, dict]:
-    out = {}
-    for p in sorted((ROOT / "catalogue").glob("*.json")):
-        d = json.loads(p.read_text(encoding="utf-8"))
-        out[d["id"]] = d
-    return out
+    return garments.catalogues()
 
 
 def _num(v) -> float | None:
@@ -73,11 +70,30 @@ def _placements(cats: dict, chosen: str | None) -> dict[str, float | None]:
             for k in sets[0] if all(k in s for s in sets)}
 
 
-def _common(cats: dict, chosen: str | None, key: str) -> list:
-    lists = [cats[chosen][key]] if chosen in cats else [c[key] for c in cats.values()]
-    if not lists:
-        return []
-    return [x for x in lists[0] if all(x in l for l in lists)]
+def _union(lists: list[list]) -> list:
+    """Every item of the lists, first-seen order."""
+    return list(dict.fromkeys(x for items in lists for x in items))
+
+
+def _weights(cats: dict, chosen: str | None, key: str) -> list[Option]:
+    """The options of one weight ("gsm" or "fabric"): the chosen style's, each with its look (none when the style
+    is sold by the other weight); with no style chosen, every style's of that weight, first-seen order and without a
+    look (a look belongs to one style), so a brief naming a weight is kept until its style is read."""
+    if chosen in cats:
+        cat = cats[chosen]
+        return ([Option(o["id"], o["label"], o["look"]) for o in garments.weight_options(cat)]
+                if garments.weight_key(cat) == key else [])
+    seen: dict[str, Option] = {}
+    for cat in cats.values():
+        if garments.weight_key(cat) == key:
+            for o in garments.weight_options(cat):
+                seen.setdefault(o["id"], Option(o["id"], o["label"]))
+    return list(seen.values())
+
+
+def _weight_shown(cats: dict, chosen) -> str:
+    """Which weight section shows: the chosen style's weight key, or "gsm" before a style is chosen."""
+    return garments.weight_key(cats[chosen]) if isinstance(chosen, str) and chosen in cats else "gsm"
 
 
 def _tone(colour) -> str | None:
@@ -114,11 +130,13 @@ def _valid_custom_colour(v) -> bool:
     return custom_colour_problem(v) is None
 
 
-def _visible(sec: dict, answers: dict, recipes: dict) -> bool:
+def _visible(sec: dict, answers: dict, recipes: dict, cats: dict) -> bool:
     for key, want in (sec.get("show_if") or {}).items():
         if key == "recipe.model":
             r = recipes["recipes"].get(answers.get("recipe"))
             actual = bool(r["model"]) if r else None
+        elif key == "catalogue.weight":
+            actual = _weight_shown(cats, answers.get("catalogue"))
         else:
             actual = answers.get(key)
         if actual != want:
@@ -140,13 +158,8 @@ def _options(sec: dict, answers: dict, cats: dict, recipes: dict) -> list[Option
         return [Option(k, c["style_name"]) for k, c in cats.items()]
     if src == "palette":
         return [Option(k, v["name"], v["hex"]) for k, v in load_json("brand/palette.json")["colours"].items()]
-    if src == "gsm":
-        common = _common(cats, cat, "gsm_options")
-        if not common:
-            every = sorted({g for c in cats.values() for g in c["gsm_options"]})
-            return [Option(str(g), f"{g} GSM", disabled=True, reason="choose a style first") for g in every]
-        looks = cats[cat]["weight_look"] if cat in cats else {}
-        return [Option(str(g), f"{g} GSM", looks.get(str(g), "")) for g in common]
+    if src in garments.WEIGHT_KEYS:
+        return _weights(cats, cat, src)
     if src == "recipes":
         return [Option(k, r["label"], "on-model" if r["model"] else "") for k, r in recipes["recipes"].items()]
     if src == "cast":
@@ -169,8 +182,9 @@ def _options(sec: dict, answers: dict, cats: dict, recipes: dict) -> list[Option
             out.append(Option(d["id"], d["brand_name"], f"for {d['for_garments']} garments", bad,
                               f"made for {d['for_garments']} garments" if bad else ""))
         return out
-    if src == "technique":
-        return [Option(t, t) for t in _common(cats, cat, "decoration_types")]
+    if src == "technique":  # with no style chosen, what any style offers: a brief's technique waits for its style
+        types = [cats[cat]["decoration_types"]] if cat in cats else [c["decoration_types"] for c in cats.values()]
+        return [Option(t, t) for t in _union(types)]
     if src == "placement":
         recipe = recipes["recipes"].get(answers.get("recipe"))
         out = []
@@ -203,7 +217,7 @@ def resolve(answers: dict, name: str = "images") -> list[Section]:
     out = []
     for sec in spec["sections"]:
         s = Section(sec["id"], sec["title"], sec["hint"], sec["kind"], _options(sec, answers, cats, recipes),
-                    answers.get(sec["id"]), _visible(sec, answers, recipes), sec.get("required", True),
+                    answers.get(sec["id"]), _visible(sec, answers, recipes, cats), sec.get("required", True),
                     tip=sec.get("tip", ""))
         if sec["kind"] == "size":
             s.max = _size_max(answers, cats)

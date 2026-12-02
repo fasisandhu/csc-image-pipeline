@@ -154,8 +154,11 @@ def change_codes(spec: dict) -> list[str]:
 
 # --- reference packshots -------------------------------------------------------------------------
 def anchor_name(spec: dict) -> str:
+    """<catalogue>_<colour_id>_<weight token>_front.png: the token is the GSM, or the fabric option id
+    (garments.weight_token), so a GSM style's name is as it always was."""
     g = spec["shot"]["garment"]
-    return f"{g['catalogue']}_{colour_id(g['colour'])}_{int(g['gsm'])}_front.png"
+    token = garments.weight_token(garments.load_catalogue(g["catalogue"]), g)
+    return f"{g['catalogue']}_{colour_id(g['colour'])}_{token}_front.png"
 
 
 def in_finals(path: str | None) -> bool:

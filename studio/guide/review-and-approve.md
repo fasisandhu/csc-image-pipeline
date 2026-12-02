@@ -17,7 +17,7 @@ The results show beside the image: ✓ passed, ✗ a problem, ↻ fixed automati
 
 - **Colour a little off:** corrected for free, up to {{limits.colour_corrections_per_render}} times per image.
 - **A detail wrong** (such as the drawcords, collar, cuffs, pocket, hood, trims, hands or stray text): repaired one change at a time, up to {{limits.repairs_per_render}} repairs per image. After that, Studio makes a new image.
-- **Something a repair can't fix** (colour far off, fabric too thin for its weight, framing): a new image, up to {{limits.regenerations_per_shot}} new images per shot.
+- **Something a repair can't fix** (colour far off, fabric too thin for its weight or not looking like its fabric, framing): a new image, up to {{limits.regenerations_per_shot}} new images per shot.
 - **Logo wrong:** one repair. If it still fails, the real artwork is placed on the approved reference packshot, but only for a front packshot with a chest logo; otherwise it waits for you.
 - **Logo only the wrong size** (or its size couldn't be measured): when it can be placed (a vector logo on a front packshot with a chest logo and an approved reference packshot), the real artwork is placed straight away, with no repair first.
 - **Face:** until the model has an approved reference photo, Studio cannot check the face. Its line shows ? Not checked, any other fixes still run, and then the image waits for you to look at the face. Until then, Studio never makes a new image because of the face.

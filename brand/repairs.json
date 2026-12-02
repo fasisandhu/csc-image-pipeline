@@ -1,5 +1,5 @@
 {
-  "_note": "QA reason codes. fix: repair (one-change edit), finish (free post-process), regenerate. words: the code in plain words for the Review tab (\"Fix the zip\"). needs: the catalogue part a code repairs, as a construction key or a top-level field; the code applies only to a style that has it confirmed (pipeline.garments.code_applies). instruction_no_pockets: the wording of a code for a style with no confirmed pockets (garments.has_pockets). Rejection notes from the user become new codes or prompt rules.",
+  "_note": "QA reason codes. fix: repair (one-change edit), finish (free post-process), regenerate. words: the code in plain words for the Review tab (\"Fix the zip\"). needs: the catalogue part a code repairs, as a construction key or a top-level field; the code applies only to a style that has it confirmed (pipeline.garments.code_applies). instruction_no_pockets: the wording of a code for a style with no confirmed pockets (garments.has_pockets). drape_too_thin: the fabric looks too thin for its weight (hoodies, tees, jackets). fabric_look: the fabric does not match its catalogue fabric look (jerseys, whose fabric line names a look, not a weight). Rejection notes from the user become new codes or prompt rules.",
   "codes": {
     "drawcord_shape": {
       "fix": "repair",
@@ -78,6 +78,10 @@
     "drape_too_thin": {
       "fix": "regenerate",
       "words": "the fabric weight"
+    },
+    "fabric_look": {
+      "fix": "regenerate",
+      "words": "the fabric look"
     },
     "face": {
       "fix": "regenerate",

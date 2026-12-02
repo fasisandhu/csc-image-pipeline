@@ -159,3 +159,25 @@ def test_a_bad_catalogue_file_is_skipped_and_named(client, monkeypatch, tmp_path
         assert sum(f"catalogue/{cid}.json" in m for m in warned) == 1, (cid, warned)
     r = client.post("/api/questions", json={"answers": {"catalogue": "zz-no-kind"}})
     assert r.status_code == 200 and r.json()["styles"].get("zz-no-kind") is None  # a bad style's answer is dropped
+
+
+# --- R5: a jersey's failed fabric line has a remake code, as a tee's has -----------------------------------------
+def test_jersey_fabric_code_routes_like_the_tee_one(monkeypatch):
+    from pipeline import garments, ledger, qa
+    from studio import library
+
+    rules = load_json("brand/repairs.json")["codes"]
+    assert rules["fabric_look"] == {"fix": "regenerate", "words": "the fabric look"}
+    assert "fabric_look" in kinds()["jersey"]["repair_codes"] and "drape_too_thin" in kinds()["tee"]["repair_codes"]
+    assert "fabric_look" not in kinds()["hoodie"]["repair_codes"]  # hoodies keep their own codes
+    for cid in ("jersey-soccer", "jersey-rugby", "jersey-basketball"):
+        cat = load_catalogue(cid)
+        assert garments.code_applies("fabric_look", rules["fabric_look"], cat), cid
+        assert qa.codes_not_used(_plain(cid), ["fabric_look"]) == [], cid
+        assert "fabric_look" not in library.change_codes(_plain(cid)), cid  # a new image, not a repair
+    entry = {"shot_id": "zz-test-none", "file": "out/finals/zz-test-none.png"}
+    for used, want in ((0, "regenerate"), (2, "flag")):  # a new image while the shot has some left, then a person
+        finals = [{"status": "ok", "shot_id": "zz-test-none", "phase": "final"}] * (used + 1)
+        monkeypatch.setattr(ledger, "entries", lambda: finals)
+        assert qa.next_action(entry, ["fabric_look"]) == qa.next_action(entry, ["drape_too_thin"]) == (want, None)
+    assert library.code_words("fabric_look") == "the fabric look"

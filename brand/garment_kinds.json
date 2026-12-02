@@ -345,6 +345,7 @@
         "logo_shape",
         "logo_colour",
         "logo_size",
+        "fabric_look",
         "face",
         "framing",
         "colour_wrong",

@@ -327,14 +327,12 @@
       "construction_keys": [
         "collar",
         "sleeves",
-        "panels",
         "seams"
       ],
       "checklist_tags": [],
       "repair_codes": [
         "shoulder_seam",
         "collar_shape",
-        "panel_shape",
         "mesh_texture",
         "hands",
         "unintended_text",
@@ -352,13 +350,13 @@
         "extra or fused fingers"
       ],
       "ref_roles": {
-        "anchor": "the exact garment; match colour, collar and hem",
-        "layout": "a rough layout sketch; use only its framing and pose, and take every seam, the shoulder construction, the collar and all other garment details from the text, not from this sketch"
+        "anchor": "the exact garment; match colour, neckline and hem",
+        "layout": "a rough layout sketch; use only its framing and pose, and take every seam, the shoulder construction, the neckline and all other garment details from the text, not from this sketch"
       },
       "segment": {
         "subject": "the jersey",
         "worn": "the jersey the person is wearing",
-        "parts": "each part as a separate entry: (1) body including collar, (2) any sleeves",
+        "parts": "each part as a separate entry: (1) body including neckline, (2) any sleeves",
         "worn_excludes": "skin, hands, face, hair, trousers and background"
       },
       "logo": {
@@ -378,24 +376,24 @@
       },
       "recipes": {
         "packshot-front": {
-          "purpose": "Front ghost-mannequin packshot of a single jersey for the product page, body shape filled out, laid straight and symmetrical so the collar, the body and the hem read clearly, with the fabric smooth and evenly lit from the neckline down to the hem, and the whole shape easy to read at a glance",
+          "purpose": "Front ghost-mannequin packshot of a single jersey for the product page, body shape filled out, laid straight and symmetrical so the neckline, the body and the hem read clearly, with the fabric flat, unwrinkled and evenly lit from the neckline down to the hem, and the whole shape easy to read at a glance",
           "must_show": [
-            "the collar",
+            "the neckline",
             "the body and hem"
           ]
         },
         "packshot-back": {
-          "purpose": "Back ghost-mannequin packshot of a single jersey for the product page, body shape filled out, laid straight and symmetrical so the back panel, the collar and the hem read clearly, with the fabric smooth and evenly lit from the neckline down to the hem, and the whole shape easy to read at a glance",
+          "purpose": "Back ghost-mannequin packshot of a single jersey for the product page, body shape filled out, laid straight and symmetrical so the back panel, the neckline and the hem read clearly, with the fabric flat, unwrinkled and evenly lit from the neckline down to the hem, and the whole shape easy to read at a glance",
           "must_show": [
             "the full back panel",
-            "the collar"
+            "the neckline"
           ]
         },
         "on-model-front": {
           "purpose": "On-model front view for the product page, showing how the jersey sits on the body at the shoulders, chest and hem, with the fit and the fall of the fabric easy to read",
           "must_show": [
             "the shoulders",
-            "the collar"
+            "the neckline"
           ]
         },
         "on-model-back": {
@@ -405,9 +403,9 @@
           ]
         },
         "flat-lay": {
-          "purpose": "Flat lay of a single jersey for the product page, laid straight and symmetrical on the surface, the collar and hem lying flat and the body smooth and evenly spread from the neckline down to the hem, with a little space around every edge and the whole shape easy to read at a glance",
+          "purpose": "Flat lay of a single jersey for the product page, laid straight and symmetrical on the surface, the neckline and hem lying flat and the body unwrinkled and evenly spread from the neckline down to the hem, with a little space around every edge and the whole shape easy to read at a glance",
           "must_show": [
-            "the collar",
+            "the neckline",
             "the body and hem"
           ]
         },

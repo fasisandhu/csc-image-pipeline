@@ -191,10 +191,11 @@ def checklist_tags(cat: dict, kind: dict) -> set[str]:
 
 
 def has_pockets(cat: dict, kind: dict) -> bool:
-    """Whether the style has confirmed pockets: the kind lists pockets among its construction parts and the catalogue
-    gives them. A wording that names pockets (a hands line, a repair) is for such a style only."""
+    """Whether the style has pockets: the kind lists pockets among its construction parts and the catalogue gives them,
+    even when their type is not confirmed yet (a TODO string still means a pocket exists). A missing or null pocket
+    means none. A wording that names pockets (a hands line, a repair) is for such a style only."""
     value = (cat.get("construction") or {}).get("pockets")
-    return "pockets" in kind["construction_keys"] and isinstance(value, str) and not is_missing(value)
+    return "pockets" in kind["construction_keys"] and isinstance(value, str) and bool(value.strip())
 
 
 def when_active(when: str, active: set[str]) -> bool:

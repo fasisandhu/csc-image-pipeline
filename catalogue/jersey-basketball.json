@@ -2,14 +2,13 @@
   "id": "jersey-basketball",
   "kind": "jersey",
   "checklist_tags": [
-    "side_panels",
     "mesh"
   ],
   "_confirm": [
     "decoration max sizes (left chest, centre chest, full back): copied from CLAUDE.md's general placements",
     "neck label size: the hoodie value",
     "decoration types: copied from the tees; sublimation is added with the techniques",
-    "sleeveless: the owner's amendment; the sportswear page does not say it"
+    "sleeves: the owner thought the basketball jersey is sleeveless, but the sportswear page does not say it; no sleeve placement is offered until confirmed"
   ],
   "source": "https://cutsewclub.com/products/sportswear",
   "style_name": "Basketball Jersey",
@@ -33,8 +32,7 @@
   "colours": "any: customer's choice. Sample images use brand/palette.json or a custom colour in the spec.",
   "construction": {
     "collar": "TODO: confirm with the factory",
-    "sleeves": "sleeveless",
-    "panels": "side panels and piping",
+    "sleeves": "TODO: confirm with the factory",
     "seams": "TODO: confirm with the factory",
     "fabric_texture": "breathable, open-hole mesh"
   },

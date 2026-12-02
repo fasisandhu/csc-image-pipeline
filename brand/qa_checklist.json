@@ -72,11 +72,6 @@
       "text": "Collar in cotton twill, distinct from the jersey body"
     },
     {
-      "id": "side_panels",
-      "when": "side_panels",
-      "text": "Side panels and piping present and even on both sides"
-    },
-    {
       "id": "mesh_texture",
       "when": "mesh",
       "text": "Mesh texture visible across the jersey body"

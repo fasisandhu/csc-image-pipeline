@@ -169,7 +169,8 @@ def test_every_review_code_builds_or_is_refused():
                     repair.repair_prompt(code, spec)
     for cid, code in (("tee-boxy", "cuff_width"), ("jacket-bomber", "collar_shape"), ("jacket-work", "trim_width"),
                       ("pullover-boxy", "pocket_shape"), ("tee-graphic", "shoulder_seam"),
-                      ("jersey-soccer", "collar_shape"), ("jersey-rugby", "mesh_texture")):
+                      ("jersey-soccer", "collar_shape"), ("jersey-rugby", "mesh_texture"),
+                      ("jersey-basketball", "collar_shape")):
         with pytest.raises(SystemExit, match=r"needs the style's"):
             repair.repair_prompt(code, _spec(cid))
     assert "the collar: thick rib collar, even in width" in repair.repair_prompt("collar_shape", _spec("tee-boxy"))[0]
@@ -306,7 +307,8 @@ def test_new_styles_from_the_site():
     basketball = compile_spec(build_spec({"catalogue": "jersey-basketball", "colour": "olive",
                                           "fabric": "athletic-mesh", "recipe": "packshot-front",
                                           "decoration": "none"})).prompts["paragraph"]
-    assert "Construction: sleeveless and side panels and piping." in basketball and "breathable, open-hole mesh" in basketball
+    assert "breathable, open-hole mesh" in basketball
+    assert not re.search(r"(?i)sleeveless|panels|piping|smooth", basketball)  # none of it is on the site
     boxy = compile_spec(build_spec({"catalogue": "pullover-boxy", "colour": "olive", "gsm": 380,
                                     "recipe": "packshot-front", "decoration": "none"})).prompts["paragraph"]
     assert "thick double-layer hood with centre seam" in boxy and "cropped, boxy body with dropped shoulders" in boxy
@@ -358,7 +360,7 @@ def test_new_kind_checks_and_repairs():
     assert "Collar in cotton twill, distinct from the jersey body" in rugby
     basketball = compile_spec(build_spec({**boxy, "catalogue": "jersey-basketball", "fabric": "athletic-mesh"})).qa
     assert "Mesh texture visible across the jersey body" in basketball
-    assert "Side panels and piping present and even on both sides" in basketball
+    assert not any("Side panels" in q for q in basketball)  # panels belong to the shorts on the site
     assert "Collar in cotton twill, distinct from the jersey body" not in basketball
 
 
@@ -389,8 +391,40 @@ def test_when_tags_and_pockets():
     assert not garments.when_active("model+pockets", active) and not garments.when_active("!model", active)
     assert garments.when_active("model+pockets", active | {"pockets"})
     assert not garments.when_active("model+!pockets", active | {"pockets"})
-    for cid, want in (("pullover-oversized", True), ("pullover-classic", True), ("zip", True), ("pullover-boxy", False),
-                      ("tee-boxy", False), ("jacket-work", True), ("jacket-bomber", True), ("jacket-varsity", False),
+    for cid, want in (("pullover-oversized", True), ("pullover-classic", True), ("zip", True), ("pullover-boxy", True),
+                      ("tee-boxy", False), ("jacket-work", True), ("jacket-bomber", True), ("jacket-varsity", True),
                       ("jersey-soccer", False)):
         cat = load_catalogue(cid)
         assert garments.has_pockets(cat, kind_of(cat)) is want, cid
+
+
+def test_fix_round_one():
+    """Sleeves and side panels are not confirmed for the basketball jersey; only the rugby collar is; a pocket of
+    unconfirmed type is still a pocket; jersey padding makes no texture claim."""
+    bb = load_catalogue("jersey-basketball")
+    assert is_todo(bb["construction"]["sleeves"]) and "panels" not in bb["construction"]
+    assert "sleeve" not in bb["decoration_placements"] and bb["checklist_tags"] == ["mesh"]
+    assert "panel_shape" not in kinds()["jersey"]["repair_codes"]
+    jersey = json.dumps(kinds()["jersey"]["recipes"]) + json.dumps(kinds()["jersey"]["segment"]) + json.dumps(
+        kinds()["jersey"]["ref_roles"])
+    assert "collar" not in jersey and "smooth" not in jersey and "neckline" in jersey
+    for cid in ("jersey-soccer", "jersey-rugby", "jersey-basketball"):
+        cat = load_catalogue(cid)
+        text = " ".join(
+            compile_spec(build_spec({"catalogue": cid, "colour": "washed-black", "fabric": weight_options(cat)[0]["id"],
+                                     "recipe": r, "decoration": "none", "cast": "Maya", "scene": "warm-studio"})
+                         ).prompts["paragraph"] for r in load_recipes()["recipes"] if r != "decoration-closeup")
+        assert ("collar" in text) == (cid == "jersey-rugby"), cid
+    boxy = compile_spec(_spec("pullover-boxy"))
+    assert "Hands correct (five fingers, not fused into pockets)" in boxy.qa
+    assert "clearly separate from the pocket" in repair.repair_prompt("hands", _spec("pullover-boxy"))[0]
+    for cid in ("jacket-varsity", "jacket-work", "jacket-bomber"):
+        assert "Hands correct (five fingers, not fused into pockets)" in compile_spec(_spec(cid)).qa, cid
+    for cid in ("tee-boxy", "tee-graphic", "tee-long-sleeve", "jersey-soccer", "jersey-basketball"):
+        assert "Hands correct (five fingers)" in compile_spec(_spec(cid)).qa, cid
+    assert not garments.has_pockets({"construction": {"pockets": None}}, kinds()["hoodie"])
+    assert garments.has_pockets({"construction": {"pockets": "TODO: x"}}, kinds()["hoodie"])
+
+
+def is_todo(v) -> bool:
+    return isinstance(v, str) and v.startswith("TODO")

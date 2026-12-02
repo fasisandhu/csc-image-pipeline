@@ -113,12 +113,6 @@
       "words": "the trims",
       "instruction": "the trims: {trims}, even in width and distinct from the body"
     },
-    "panel_shape": {
-      "fix": "repair",
-      "needs": "panels",
-      "words": "the side panels",
-      "instruction": "the side panels: {panels}, even and matching on both sides"
-    },
     "mesh_texture": {
       "fix": "repair",
       "needs": "fabric_texture",

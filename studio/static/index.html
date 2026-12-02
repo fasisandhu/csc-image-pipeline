@@ -168,7 +168,7 @@
                           :aria-pressed="String($store.studio.isOn(s, o))" @click="$store.studio.pick(s, o)">
                     <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false" :fill="$store.studio.colourHex()"><use x-bind="$store.studio.drawing(o.id)"></use></svg>
                     <span x-text="o.label"></span>
-                    <small class="tile-note" x-show="$store.studio.styleNote(o.id)" x-text="$store.studio.styleNote(o.id)"></small>
+                    <small class="tile-note" x-show="$store.studio.styleNote(o.id)" x-text="$store.studio.styleNote(o.id)" :title="$store.studio.styleNoteFull(o.id)"></small>
                     <small x-show="$store.studio.subLine(s, o)" :class="{why: o.disabled}" x-text="$store.studio.subLine(s, o)"></small>
                   </button>
                 </template>

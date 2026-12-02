@@ -67,7 +67,7 @@ body { overflow-x:hidden; }
 .tile:disabled { cursor:not-allowed; background:#fafaf8; color:#9b9ba3; }
 .tile:disabled svg, .tile:disabled .av { opacity:.45; }
 .tile small.why, .tile small.tile-note { color:#7a5200; }
-.tile small.tile-note { font-size:10px; line-height:1.25; margin-top:2px; }
+.tile small.tile-note { font-size:11px; line-height:1.25; margin-top:2px; }
 .tile .av.big { width:44px; height:44px; margin:4px auto 6px; font-size:16px; }
 .tile.design { justify-content:center; min-height:64px; }
 .tile .brand { font-size:14px; }

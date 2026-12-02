@@ -52,6 +52,7 @@
     fabric: 'because of the style you picked',
   };
   const TILE_VIEWS = { catalogue: 'style', cast: 'cast', design: 'design' };  // other choices: segmented
+  const TILE_NOTE = 'Details unconfirmed';  // a style tile's short label; the full note shows in the preview
   const NUMERIC = new Set(['gsm', 'size_cm']);  // option ids are text; the answer is a number
   const HIDE_SUB = new Set(['recipe']);  // a shot's sub ("on-model") repeats its label
   const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
@@ -805,8 +806,10 @@
       },
       // x-bind object for an SVG <use>: the style's own drawing from /api/questions (its catalogue entry's, else its kind's)
       drawing(id) { return { href: (this.styles[id] || {}).drawing || '#h-classic' }; },
-      // what the factory hasn't confirmed about a style ('' when nothing is left out of its images)
-      styleNote(id) { return (this.styles[id] || {}).note || ''; },
+      // a style tile's short label when the factory hasn't confirmed some details ('' when nothing is left out of
+      // its images); styleNoteFull gives the server's full note for the tile's title
+      styleNote(id) { return (this.styles[id] || {}).note ? TILE_NOTE : ''; },
+      styleNoteFull(id) { return (this.styles[id] || {}).note || ''; },
       tipLabel(s) { return 'More about \u201c' + s.title + '\u201d'; },
       toggleTip(s) { this.builder.tips[s.id] = !this.builder.tips[s.id]; },
       tipOpen(s) { return !!this.builder.tips[s.id]; },

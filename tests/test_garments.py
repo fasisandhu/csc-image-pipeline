@@ -428,10 +428,11 @@ def _checks_env(monkeypatch, tmp_path, answers: dict, brain) -> tuple[dict, list
 
 
 def test_unmet_code_from_the_check_is_never_repaired(monkeypatch, tmp_path):
-    # a zip shot: the brain blames the shoulder line on shoulder_seam, which needs a confirmed shoulder
-    brain = _ReviewBrain("Shoulder seam", "shoulder_seam")
+    # a zip shot: the brain blames a line on shoulder_seam, which needs a confirmed shoulder (the zip's shoulder is
+    # unknown, so its checklist has no shoulder line since plan 5 Task 7: the rib line carries the fault here)
+    brain = _ReviewBrain("Rib cuffs", "shoulder_seam")
     r, rows = _checks_env(monkeypatch, tmp_path, ZIP, brain)
-    (line,) = [x for x in r["visual"]["lines"] if x["text"].startswith("Shoulder seam")]
+    (line,) = [x for x in r["visual"]["lines"] if x["text"].startswith("Rib cuffs")]
     assert line["ok"] is False and line["code"] is None  # the fault stands; its code is dropped
     assert "shoulder_seam" in [c for alt in brain.calls[0]["properties"]["lines"]["items"]["properties"]["code"]
                                ["anyOf"] for c in alt.get("enum", [])]  # the brain's list stays kind-wide
@@ -448,11 +449,11 @@ def test_unmet_code_gets_its_own_plain_reason(monkeypatch, tmp_path):
     the flag does not apply to this style. A fault with no code at all keeps the old words."""
     from studio import review
 
-    brain = _ReviewBrain("Shoulder seam", "shoulder_seam")
+    brain = _ReviewBrain("Rib cuffs", "shoulder_seam")
     r, _ = _checks_env(monkeypatch, tmp_path, ZIP, brain)  # the zip's shoulder is not confirmed
     assert r["reason"] == review.NOT_FOR_STYLE == "The AI flagged something that doesn't apply to this style."
     assert r["complete"] is False and r["next"] == "flag" and r["codes"] == []
-    brain = _ReviewBrain("Shoulder seam", "no_such_code")
+    brain = _ReviewBrain("Rib cuffs", "no_such_code")
     r, _ = _checks_env(monkeypatch, tmp_path, ZIP, brain)  # an unknown code: dropped by the brain task
     assert r["reason"] == "The AI visual review found a fault that matches no known reason code."
     both = {"lines": [{"ok": False, "code": None, "unmet_code": "zip"}, {"ok": False, "code": None}]}

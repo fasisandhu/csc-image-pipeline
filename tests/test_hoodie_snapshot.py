@@ -249,11 +249,18 @@ def capture(monkeypatch, tmp_path) -> dict:
     return json.loads(json.dumps(snap, ensure_ascii=False))  # tuples become lists, as in the file
 
 
-# The plan's one named exception (plan 5, Task 4): the full-zip's shoulder is TODO, so from Task 4 shoulder_seam is not
-# offered on a zip shot (it would render "TODO: set-in or dropped"). Applied to the expected value here; the snapshot
+# The plan's named exceptions, both from the full-zip's TODO shoulder. Applied to the expected value here; the snapshot
 # file is never edited. (key, entry) -> the expected value, given the file's.
+# 1. (plan 5, Task 4) shoulder_seam is not offered on a zip shot (it would render "TODO: set-in or dropped").
+# 2. (plan 5, Task 7, controller's ruling on F1) an unknown shoulder is left out of the QA checklist, so a zip shot's
+#    checklist no longer has UNKNOWN_SHOULDER; every other compiled field and line is unchanged.
 ZIP_NAMES = tuple(name for name, a in ANSWERS if a["catalogue"] == "zip")
-EXCEPTIONS = {("change_codes", name): (lambda want: [c for c in want if c != "shoulder_seam"]) for name in ZIP_NAMES}
+UNKNOWN_SHOULDER = "Shoulder seam matches the fit (unknown)"
+EXCEPTIONS = {
+    **{("change_codes", name): (lambda want: [c for c in want if c != "shoulder_seam"]) for name in ZIP_NAMES},
+    **{("compiled", name): (lambda want: {**want, "qa": [q for q in want["qa"] if q != UNKNOWN_SHOULDER]})
+       for name in ZIP_NAMES},
+}
 
 
 def test_hoodie_strings_unchanged(monkeypatch, tmp_path):
@@ -279,10 +286,27 @@ def test_hoodie_strings_unchanged(monkeypatch, tmp_path):
 def test_the_named_exception_is_exactly_one_code():
     """The EXCEPTIONS table removes shoulder_seam from the zip shots' change codes and nothing else; the file keeps it."""
     want = json.loads(SNAPSHOT.read_text(encoding="utf-8"))["change_codes"]
-    assert ZIP_NAMES and set(EXCEPTIONS) == {("change_codes", name) for name in ZIP_NAMES}
+    assert ZIP_NAMES and {k for k in EXCEPTIONS if k[0] == "change_codes"} == {("change_codes", n) for n in ZIP_NAMES}
     for name in ZIP_NAMES:
         assert "shoulder_seam" in want[name], name
         assert [c for c in want[name] if c not in EXCEPTIONS[("change_codes", name)](want[name])] == ["shoulder_seam"]
+
+
+def test_the_second_exception_is_exactly_one_checklist_line():
+    """The EXCEPTIONS table removes only the unknown-shoulder line from the zip shots' QA checklists (plan 5 Task 7, F1
+    ruling); the file keeps it, every other compiled field is unchanged, and no other entry has an exception."""
+    snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    assert set(EXCEPTIONS) == ({("change_codes", n) for n in ZIP_NAMES} | {("compiled", n) for n in ZIP_NAMES})
+    for name in ZIP_NAMES:
+        want = snap["compiled"][name]
+        got = EXCEPTIONS[("compiled", name)](want)
+        assert want["qa"].count(UNKNOWN_SHOULDER) == 1, name
+        assert got["qa"] == [q for q in want["qa"] if q != UNKNOWN_SHOULDER] and len(got["qa"]) == len(want["qa"]) - 1
+        assert {k: v for k, v in got.items() if k != "qa"} == {k: v for k, v in want.items() if k != "qa"}, name
+    # the line was the zip's alone: no other pinned string anywhere names an unknown shoulder
+    others = json.dumps({k: v for k, v in snap["compiled"].items() if k not in ZIP_NAMES})
+    assert UNKNOWN_SHOULDER not in others and UNKNOWN_SHOULDER not in json.dumps(
+        {k: v for k, v in snap.items() if k != "compiled"})
 
 
 def test_real_ids_and_anchors_unchanged():

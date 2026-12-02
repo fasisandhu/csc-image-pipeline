@@ -320,8 +320,12 @@ def test_unknown_shoulder_left_out_of_the_checklist():
         qa = checklist({**TEE_PLAIN, "catalogue": cid, "fabric": fabric})
         assert not [line for line in qa if "unknown" in line.lower() or line.startswith("Shoulder seam")], (cid, qa)
     assert "Shoulder seam matches the fit (dropped)" in checklist({**TEE_PLAIN, "catalogue": "tee-boxy"})
-    # the hoodies keep their pinned wording, the full-zip's "(unknown)" included (tests/snapshots/hoodie.json)
+    # the hoodies keep their confirmed shoulder's line; the full-zip's is unknown, so it has none (the snapshot's
+    # second named exception, tests/test_hoodie_snapshot.py)
     hoodie = {"purpose": "website", "colour": "washed-black", "gsm": 450, "recipe": "packshot-front",
               "decoration": "none"}
     assert "Shoulder seam matches the fit (set-in)" in checklist({**hoodie, "catalogue": "pullover-classic"})
-    assert "Shoulder seam matches the fit (unknown)" in checklist({**hoodie, "catalogue": "zip"})
+    zipped = checklist({**hoodie, "catalogue": "zip"})
+    assert not [line for line in zipped if "unknown" in line.lower() or line.startswith("Shoulder seam")], zipped
+    ids = [i["id"] for i in load_json("brand/qa_checklist.json")["items"]]
+    assert "shoulder" in ids and not [i for i in ids if i.startswith("shoulder_")]  # one rule for every style

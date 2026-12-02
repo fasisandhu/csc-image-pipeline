@@ -203,3 +203,50 @@ def test_jackets_with_an_unconfirmed_closure_offer_no_centre_chest():
         assert not next(o for o in section.options if o.id == "left chest").disabled, cid
     assert all(a["placement"] != "centre chest" for a in combos(("jacket-work", "jacket-bomber"))
                if a.get("decoration") == "design")
+
+
+# --- P2: the qa CLI sends a failed sublimation logo to a person, never to "composite" -----------------------------
+def _qa_after_one_repair(monkeypatch, tmp_path, answers: dict, *fail: str) -> list[dict]:
+    import json
+
+    import dotenv
+
+    from pipeline import ledger, qa
+
+    spec = build_spec(answers)
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    sid, final = spec["shot"]["shot_id"], "out/finals/zz-test-cli_final.jpg"
+    image = qa.ROOT / "out" / "finals" / "zz-test-cli_final_repair1.jpg"
+    rows = [{"status": "ok", "shot_id": sid, "phase": "final", "file": final},
+            {"status": "ok", "shot_id": sid, "phase": "repair", "root": final, "file": f"out/finals/{image.name}"}]
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.setattr(ledger, "entries", lambda: rows)
+    monkeypatch.setattr(ledger, "record", lambda e: rows.append(e) or e)
+    monkeypatch.setattr(qa, "spec_path", lambda shot_id: path)
+    monkeypatch.setattr(qa, "colour_check", lambda *a: {"result": "pass", "mask_source": "fake"})
+    monkeypatch.setattr(qa, "stray_text_check", lambda *a: {"result": "pass"})
+    monkeypatch.setattr(qa.shutil, "move", lambda src, dest: None)
+    assert qa.main([str(image), "--fail", *fail]) == 0
+    return rows[2:]
+
+
+SUBLIMATED_TEE = {"catalogue": "tee-graphic", "colour": "washed-black", "fabric": "heavyweight-jersey",
+                  "recipe": "packshot-front", "decoration": "design", "design": "oakmere-athletic",
+                  "technique": "sublimation", "placement": "centre chest", "size_cm": 22}
+
+
+def test_qa_cli_sends_a_failed_sublimation_logo_to_a_person(monkeypatch, tmp_path, capsys):
+    rows = _qa_after_one_repair(monkeypatch, tmp_path, SUBLIMATED_TEE, "logo_text")
+    out = capsys.readouterr().out.splitlines()
+    assert "verdict fail  codes ['logo_text']  next: person (logo_text)" in out
+    assert ("PERSON  The logo did not pass its check. Sublimation is dyed into the fabric, so it can't be placed "
+            "from the file. A person decides.") in out
+    assert not any("next: composite" in line for line in out)
+    (event,) = [r for r in rows if r.get("event") == "qa"]  # the record is the chain's own, as the studio's
+    assert (event["next"], event["next_code"]) == ("composite", "logo_text")
+
+    rows = _qa_after_one_repair(monkeypatch, tmp_path, {**SUBLIMATED_TEE, "technique": "puff print"}, "logo_text")
+    out = capsys.readouterr().out.splitlines()
+    assert "verdict fail  codes ['logo_text']  next: composite logo_text" in out  # a placeable technique: unchanged
+    assert not any(line.startswith("PERSON") for line in out)

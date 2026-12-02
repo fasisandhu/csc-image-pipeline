@@ -346,13 +346,21 @@ def main(argv: list[str] | None = None) -> int:
     action, code = next_action(entry, codes)
     rel_image = rel(image)
     record_qa(entry, image, codes, colour, args.note, action, code)
-    print(f"verdict {'pass' if not codes else 'fail'}  codes {codes or '-'}  next: {action}{' ' + code if code else ''}")
+    # a logo whose technique is never placed from the file (sublimation) can't be composited: a person decides. The
+    # record keeps the chain's own action, as the studio's checks record it; only what this CLI tells you differs.
+    from .logo import technique_refusal  # lazy: logo imports this module
+
+    never_placed = technique_refusal(spec["shot"].get("decoration") or []) if action == "composite" else None
+    shown = f"person ({code})" if never_placed else f"{action}{' ' + code if code else ''}"
+    print(f"verdict {'pass' if not codes else 'fail'}  codes {codes or '-'}  next: {shown}")
 
     if action in REJECT_ACTIONS:
         dest = move_to_reject(image, rel_image)
         print(f"moved   -> {dest.relative_to(ROOT).as_posix()}")
     if action == "flag":
         print("FLAG    two repairs and two regenerations used; needs the user's decision")
+    if never_placed:
+        print(f"PERSON  The logo did not pass its check. {never_placed} A person decides.")
     return 0
 
 

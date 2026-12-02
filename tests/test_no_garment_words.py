@@ -25,8 +25,9 @@ def test_no_garment_words_in_python():
 
 
 def test_no_garment_words_in_page():
-    """The builder page's code and comments (its copy is the one place a placeholder example may name a garment, and
-    it does not: the brief example is garment-neutral too)."""
+    """No hoodie word in the builder page's code, comments or copy. The copy may still name another garment in an
+    example: the brief box's placeholder reads "e.g. navy bomber, plain, product photo", which is not garment-neutral
+    but holds no hoodie word, so this test lets it through."""
     hits = [f"studio/static/{name}:{n}: {line.strip()}"
             for name in ("app.js", "index.html")
             for n, line in enumerate((ROOT / "studio" / "static" / name).read_text(encoding="utf-8").splitlines(), 1)

@@ -38,7 +38,7 @@ from . import db, guide, library
 from .brain import BrainError, get_brain
 from .client_logos import LIMITS, PRODUCTION_NOTE, TEXT_NOTE, newest_first, public_logo, upload_tip
 from .identity import current_user
-from .notes import plain_warnings
+from .notes import preview_warnings
 from .questions import custom_colour_problem, missing, resolve, valid_value
 from .tasks import draft_rule, read_brief, rule_scopes, rule_words
 from .worker import routes_for
@@ -474,14 +474,15 @@ def preview(body: AnswersIn):
     spec = build_spec(answers)
     c = compile_spec(spec)
     est = estimate(spec)
-    warnings = [public_text(w) for w in plain_warnings(c.warnings)]
+    style_note = garments.style_info(garments.load_catalogue(answers["catalogue"]))["note"]
+    warnings = [public_text(w) for w in preview_warnings(c.warnings, style_note is not None)]
     client_logo = client_design(answers)
     if client_logo and (soft := clients.resolution_note(client_logo, answers["size_cm"])):
         warnings.append(public_text(soft))
     return {"shot_id": c.shot_id, "prompt": c.prompts["paragraph"], "warnings": warnings,
             **{k: est[k] for k in ("base_usd", "worst_usd", "action", "reason", "tier")},
             "needs_anchor": needs_anchor(answers), "takes_sketch": takes_sketch(answers),
-            "style_note": garments.style_info(garments.load_catalogue(answers["catalogue"]))["note"],
+            "style_note": style_note,
             "production_note": PRODUCTION_NOTE if client_logo else None}
 
 

@@ -8,6 +8,7 @@ from pipeline.compile import WORD_RANGE, compile_spec
 from pipeline.garments import catalogues, kind_of, kinds, load_catalogue, weight_key, weight_options
 from pipeline.specs import build_spec
 
+from test_app import client, isolated  # noqa: F401  (fixtures)
 from test_new_styles import combos
 
 HARDWARE = "The jacket's hardware, including any zip pulls, snaps or rivets, is plain and unmarked."
@@ -74,3 +75,22 @@ def test_no_must_show_line_names_an_unconfirmed_part():
         parts = kind_of(cat).get("must_show_parts") or {}
         for item in build_spec(a)["shot"]["must_show"]:
             assert item not in parts or part_confirmed(cat, parts[item]), (a, item)
+
+
+# --- D3: the tile note and the preview's catalogue warning agree -------------------------------------------------
+def test_style_note_and_catalogue_warning_agree(client):
+    from pipeline.garments import style_info
+    from studio.notes import CATALOGUE_NOTE
+
+    seen = {True: [], False: []}
+    for cid, cat in catalogues().items():
+        answers = {"purpose": "website", "catalogue": cid, "colour": "navy",
+                   weight_key(cat): weight_options(cat)[0]["value"], "recipe": "packshot-front", "decoration": "none"}
+        r = client.post("/api/preview", json={"answers": answers})
+        assert r.status_code == 200, (cid, r.text)
+        body = r.json()
+        note = style_info(cat)["note"]
+        assert body["style_note"] == note, cid
+        assert (CATALOGUE_NOTE in body["warnings"]) == (note is not None), cid
+        seen[note is not None].append(cid)
+    assert "tee-boxy" in seen[False] and "jacket-bomber" in seen[True]  # both cases are exercised

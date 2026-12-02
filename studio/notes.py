@@ -29,3 +29,13 @@ def plain_warnings(warnings: list[str]) -> list[str]:
         if p is not None and p not in out:
             out.append(p)
     return out
+
+
+def preview_warnings(warnings: list[str], unconfirmed: bool) -> list[str]:
+    """plain_warnings for the preview, with CATALOGUE_NOTE first exactly when the style leaves unconfirmed details out
+    of its prompts (`unconfirmed`: garments.style_info's note, from prompt_gaps), so the preview and the style's tile
+    say the same thing. A working value a catalogue lists under `_confirm` (a copied max size, the neck label size) is
+    used as it is and leaves nothing out of an image, so on its own it no longer shows the note; the compiler's
+    warnings still name it for the command line."""
+    rest = [w for w in plain_warnings(warnings) if w != CATALOGUE_NOTE]
+    return [CATALOGUE_NOTE, *rest] if unconfirmed else rest

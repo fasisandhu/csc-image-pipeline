@@ -52,7 +52,8 @@ def combos(only: tuple[str, ...] | None = None):
     for cid, cat in catalogues().items():
         if only is not None and cid not in only:
             continue
-        technique = max(cat["decoration_types"], key=_words)
+        # the technique whose prompt wording (brand/techniques.json) is longest, as specs.longest_answers picks it
+        technique = max(cat["decoration_types"], key=lambda t: _words(garments.technique(t)["prompt"]))
         for rid, recipe in data["recipes"].items():
             for option in weight_options(cat):
                 base = {"catalogue": cid, "colour": colour, weight_key(cat): option["value"], "recipe": rid}

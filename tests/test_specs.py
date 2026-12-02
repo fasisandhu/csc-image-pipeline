@@ -5,6 +5,7 @@ import uuid
 import pytest
 
 from pipeline.compile import WORD_RANGE, CompileError, compile_spec, load_json
+from pipeline import garments
 from pipeline import specs as specs_mod
 from pipeline.specs import build_spec, colour_id, find_anchor, load_recipes, shot_id_for
 from pipeline.garments import kinds
@@ -102,7 +103,9 @@ def test_every_combination_inside_word_range():
     colour = max(palette, key=lambda k: len(palette[k]["name"].split()))
     designs = load_json("brand/designs/designs.json")["designs"]
     design = max(designs, key=lambda d: len((d.get("text") or "").split()))["id"]
-    technique = max(load_json("catalogue/pullover-classic.json")["decoration_types"], key=lambda t: len(t.split()))
+    # the technique whose prompt wording (brand/techniques.json) is longest, as specs.longest_answers picks it
+    technique = max(load_json("catalogue/pullover-classic.json")["decoration_types"],
+                    key=lambda t: len(garments.technique(t)["prompt"].split()))
     scenes = list(load_recipes()["scenes"])
     counts, outside = [], []
     for a in combos(scenes, cast, colour, lambda cat: cat["gsm_options"], design, technique):

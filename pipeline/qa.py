@@ -101,6 +101,19 @@ def polygon_mask(shape: tuple[int, int], polygons: list[list[list[int]]]) -> np.
     return mask
 
 
+OUTLINE_EDGE = 0.03  # share of the image's shorter side: how far a vision outline may overshoot onto the backdrop
+
+
+def trim_outline(parts: np.ndarray, rgb: np.ndarray) -> np.ndarray:
+    """The vision outline, with the background test trimming only its outer band, where the outline overshoots onto
+    the backdrop. Deeper inside, the outline wins: a light garment (cream, white) sits within the background test's
+    threshold of a light studio backdrop, and testing its inside would punch holes in it."""
+    k = max(1, int(min(parts.shape) * OUTLINE_EDGE))
+    core = cv2.erode(parts, np.ones((2 * k + 1, 2 * k + 1), np.uint8))  # the band is k pixels deep
+    mask = np.maximum(core, cv2.bitwise_and(parts, not_background(rgb)))
+    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+
+
 def segment_target(kind: dict, on_model: bool) -> str:
     """What vision segmentation is asked to outline: the garment kind's parts, worn or as a packshot (brand/
     garment_kinds.json segment)."""
@@ -136,8 +149,7 @@ def garment_mask(image: str | Path, on_model: bool) -> tuple[np.ndarray, str]:
             raise
         return packshot_mask(rgb), "background (budget fallback)"
     parts = polygon_mask(rgb.shape[:2], [i["polygon"] for i in res.data if i.get("polygon")])
-    mask = cv2.bitwise_and(parts, not_background(rgb))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+    mask = trim_outline(parts, rgb)
     MASK_CACHE.mkdir(parents=True, exist_ok=True)
     Image.fromarray(mask).save(cached)
     return mask, "vision"

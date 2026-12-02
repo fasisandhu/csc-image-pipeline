@@ -9,7 +9,7 @@ As soon as an image is made, Studio checks it:
 - **Colour:** measured against the colour you chose.
 - **Stray text:** any text that is not your design or the neck label.
 - **Logo:** its text, shape, colours and size, when the image has a design.
-- **Garment details:** an AI looks at the garment's own details (on a hoodie the drawcords, cuffs and hem, shoulder seams, pocket, hood and drape; on a tee the collar and cuffs; on a jacket the collar, trims and front closure; on a jersey the collar, trims and cuffs) and, on a model, the hands. It checks the face only once that model has an approved reference photo.
+- **Garment details:** an AI looks at the garment's own details (on a hoodie the drawcords, cuffs and hem, shoulder seams, pocket, hood and drape; on a tee the collar, the cuffs (long sleeve) and the fabric; on a jacket the trims (bomber and varsity), the snap front (varsity), the collar and pockets (work jacket) and the fabric; on a jersey the collar (rugby), the mesh (basketball) and the fabric) and, on a model, the hands. It checks the face only once that model has an approved reference photo.
 
 The results show beside the image: ✓ passed, ✗ a problem, ↻ fixed automatically, ? please look. A box on the image marks where the logo check found the logo. Read the checks explains each one.
 
@@ -48,7 +48,7 @@ A reference packshot is the approved plain front packshot of one style, colour a
 
 Your rejection note waits under **Rules from rejection notes**, with a one-sentence rule the AI drafted from it.
 
-- Edit the sentence if you like, and pick **Where it applies**: all images, packshots, on-model, one kind of garment, or one style. A rule can also apply to one kind of garment: hoodies, tees, jackets or jerseys.
+- Edit the sentence if you like, and pick **Where it applies**: all images, packshots, on-model, one kind of garment (hoodies, tees, jackets or jerseys), or one style.
 - Check every garment detail in it against our catalogue before switching it on: the AI's draft can add a detail your note never gave.
 - **Switch on** adds it to every prompt in that scope from then on. Studio refuses a rule that would make the prompt too long.
 - **Dismiss** drops it for good.

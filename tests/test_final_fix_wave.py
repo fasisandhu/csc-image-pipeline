@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from pipeline.compile import WORD_RANGE, compile_spec
+from pipeline.compile import WORD_RANGE, compile_spec, load_json
 from pipeline.garments import catalogues, kind_of, kinds, load_catalogue, weight_key, weight_options
 from pipeline.specs import build_spec
 
@@ -94,3 +94,30 @@ def test_style_note_and_catalogue_warning_agree(client):
         assert (CATALOGUE_NOTE in body["warnings"]) == (note is not None), cid
         seen[note is not None].append(cid)
     assert "tee-boxy" in seen[False] and "jacket-bomber" in seen[True]  # both cases are exercised
+
+
+# --- R1: a hand-typed repair code of another kind is refused before anything is formatted ------------------------
+def test_repair_refuses_a_code_of_another_kind():
+    import pytest
+
+    from pipeline import repair
+
+    for cid in ("jacket-work", "jacket-bomber"):
+        with pytest.raises(SystemExit, match=r"^error: pocket_shape is not used for jackets"):
+            repair.repair_prompt("pocket_shape", _plain(cid))
+    with pytest.raises(SystemExit, match=r"^error: drawcord_shape is not used for tees"):
+        repair.repair_prompt("drawcord_shape", _plain("tee-boxy"))
+    for cid, cat in catalogues().items():  # every refusal names the kind; no out-of-kind code builds a prompt
+        kind = kind_of(cat)
+        for code, rule in load_json("brand/repairs.json")["codes"].items():
+            if rule["fix"] == "repair" and code not in kind["repair_codes"]:
+                with pytest.raises(SystemExit, match=f"not used for {kind['plural']}"):
+                    repair.repair_prompt(code, _plain(cid))
+
+
+def test_qa_and_repair_skill_names_the_kind_codes():
+    from pathlib import Path
+
+    skill = (Path(__file__).resolve().parents[1] / "plugins/csc-studio/skills/qa-and-repair/SKILL.md").read_text()
+    assert "Codes are the keys of `codes` in `brand/repairs.json`" not in skill
+    assert "the codes `pipeline.qa` accepts for the shot's garment kind" in skill

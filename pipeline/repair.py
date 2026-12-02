@@ -31,15 +31,18 @@ def repair_prompt(code: str, spec: dict) -> tuple[str, list[str]]:
     """Prompt and extra reference images (after Image 1, the render being repaired).
 
     A shot whose design the model renders (generate_and_verify) uses a code's `instruction_decorated` when it has
-    one, so removing stray text keeps the intended design. A code that `needs` a part the style does not have
-    confirmed (garments.code_applies) is refused before anything is formatted: its instruction would name a part the
-    catalogue does not state."""
+    one, so removing stray text keeps the intended design. A code the shot's garment kind does not use (not in its
+    repair_codes), or one that `needs` a part the style does not have confirmed (garments.code_applies), is refused
+    before anything is formatted: its instruction would name a part the catalogue does not state."""
     rule = load_json("brand/repairs.json")["codes"][code]
     if rule["fix"] != "repair":
         raise SystemExit(f"error: {code} is fixed by {rule['fix']}, not a repair edit")
     shot = spec["shot"]
     cat = garments.load_catalogue(shot["garment"]["catalogue"])
     kind = garments.kind_of(cat)
+    if code not in kind["repair_codes"]:  # another kind's code: its instruction names that kind's parts
+        raise SystemExit(f"error: {code} is not used for {kind['plural']}; use a code `python -m pipeline.qa` "
+                         "accepts for this shot")
     if not garments.code_applies(code, rule, cat):
         raise SystemExit(f"error: {code} needs the style's {rule['needs']}, which is not confirmed")
     # construction parts first, so a named field (shoulder, placement, technique, ...) always wins a clash

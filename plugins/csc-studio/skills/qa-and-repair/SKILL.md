@@ -17,7 +17,7 @@ Run from the workspace root with the project venv's Python (`PY=.venv/Scripts/py
    - all lines pass: `$PY -m pipeline.qa <image> --visual pass`
    - any line fails: `$PY -m pipeline.qa <image> --fail <code> [<code> ...] --note "<what you saw>"`
 
-   Codes are the keys of `codes` in `brand/repairs.json`. The colour code is added automatically.
+   Use only the codes `pipeline.qa` accepts for the shot's garment kind: its kind's `repair_codes` in `brand/garment_kinds.json`, minus any code whose part the style hasn't confirmed. `pipeline.qa` and `pipeline.repair` refuse any other code before spending. The colour code is added automatically.
 4. Do what the printed `next:` says:
 
 | next | Do |

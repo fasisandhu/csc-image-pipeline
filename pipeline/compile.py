@@ -171,6 +171,7 @@ def compile_spec(spec: dict, layout_refs: list[str] = ()) -> Compiled:
         _sentence(f"The colour is {colour_text}"),
         _sentence("Construction: " + (" and ".join(construction) if len(construction) == 2 else _join(construction, "; ")))
         if construction else "",
+        _sentence(kind.get("hardware") or ""),  # a kind's plain-hardware sentence (jackets); none for the others
     ]))
 
     # --- references (order = image numbering) --------------------------------------------

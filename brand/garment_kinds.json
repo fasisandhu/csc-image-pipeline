@@ -1,5 +1,5 @@
 {
-  "_note": "Garment kinds. Every catalogue/*.json names one in \"kind\"; the code reads a kind's wording from here instead of naming a garment. The hoodie entry copies today's code word for word (tests/snapshots/hoodie.json pins it). construction_keys: catalogue construction parts, in prompt order. checklist_tags: brand/qa_checklist.json \"when\" tags this kind supplies. repair_codes: the brand/repairs.json codes this kind uses. recipes: per-recipe overrides of brand/recipes.json (must_show, pose). logo.assumed_cm: the chest width used for logo scale while a style's measurement is TODO. alt_weight.gsm or alt_weight.fabric: the weight words in alt text. drawing: the builder's page symbol, unless a catalogue entry names its own. hardware (optional): one positive sentence the prompt adds after the construction, for a kind whose closures and trims carry hardware a model may stamp with made-up letters; it names no hardware as present. _confirm: values used before the factory confirms them.",
+  "_note": "Garment kinds. Every catalogue/*.json names one in \"kind\"; the code reads a kind's wording from here instead of naming a garment. The hoodie entry copies today's code word for word (tests/snapshots/hoodie.json pins it). construction_keys: catalogue construction parts, in prompt order. checklist_tags: brand/qa_checklist.json \"when\" tags this kind supplies. repair_codes: the brand/repairs.json codes this kind uses. recipes: per-recipe overrides of brand/recipes.json (must_show, pose). logo.assumed_cm: the chest width used for logo scale while a style's measurement is TODO. alt_weight.gsm or alt_weight.fabric: the weight words in alt text. drawing: the builder's page symbol, unless a catalogue entry names its own. must_show_parts (optional): a recipe must-show item -> the construction part it names; the item is left out of a style whose part is TODO or null (pipeline.specs). hardware (optional): one positive sentence the prompt adds after the construction, for a kind whose closures and trims carry hardware a model may stamp with made-up letters; it names no hardware as present. _confirm: values used before the factory confirms them.",
   "kinds": {
     "hoodie": {
       "label": "Hoodies",
@@ -266,6 +266,10 @@
           "left chest",
           "centre chest"
         ]
+      },
+      "must_show_parts": {
+        "the front closure": "closure",
+        "the collar": "collar"
       },
       "hardware": "The jacket's hardware, including any zip pulls, snaps or rivets, is plain and unmarked.",
       "creases": "Natural creases at the elbows and waist.",

@@ -42,3 +42,35 @@ def test_only_jackets_carry_the_hardware_line():
             continue
         assert "hardware" not in kind_of(cat), cid
         assert "hardware" not in compile_spec(_plain(cid)).prompts["paragraph"], cid
+
+
+# --- D2: a must-show line that names a part the style hasn't confirmed is left out --------------------------------
+def _shows(spec: dict) -> tuple[list[str], str, list[str]]:
+    c = compile_spec(spec)
+    return spec["shot"]["must_show"], c.prompts["paragraph"], c.qa
+
+
+def test_must_show_leaves_out_unconfirmed_parts():
+    parts = kinds()["jacket"]["must_show_parts"]
+    assert parts == {"the front closure": "closure", "the collar": "collar"}
+    for recipe in ("packshot-front", "on-model-front", "flat-lay"):
+        must, paragraph, qa = _shows(_plain("jacket-bomber", recipe))  # closure and collar: TODO
+        assert "the front closure" not in must and "the collar" not in must, recipe
+        assert "Shows: the front closure" not in qa and "Shows: the collar" not in qa, recipe
+        visible = re.search(r"Clearly visible: [^.]*\.", paragraph)
+        assert visible and "closure" not in visible.group() and "collar" not in visible.group(), recipe
+    must, _, qa = _shows(_plain("jacket-varsity"))  # snap front confirmed; collar TODO
+    assert "the front closure" in must and "Shows: the front closure" in qa and "the collar" not in must
+    must, _, qa = _shows(_plain("jacket-work"))  # corduroy collar confirmed; closure TODO
+    assert "the collar" in must and "Shows: the collar" in qa and "the front closure" not in must
+    assert "the cuffs and hem" in _plain("jacket-work")["shot"]["must_show"]  # not tied to a part: every jacket has them
+
+
+def test_no_must_show_line_names_an_unconfirmed_part():
+    from pipeline.garments import part_confirmed
+
+    for a in combos():
+        cat = load_catalogue(a["catalogue"])
+        parts = kind_of(cat).get("must_show_parts") or {}
+        for item in build_spec(a)["shot"]["must_show"]:
+            assert item not in parts or part_confirmed(cat, parts[item]), (a, item)

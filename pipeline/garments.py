@@ -234,10 +234,14 @@ def code_applies(code: str, rule: dict, cat: dict) -> bool:
     field (such as "shoulder"); a missing or TODO value, or a dict part (a zip) whose type is TODO, is unconfirmed.
     A rule without `needs` applies to every style of the kinds that use the code."""
     needs = rule.get("needs")
-    if not needs:
-        return True
+    return part_confirmed(cat, needs) if needs else True
+
+
+def part_confirmed(cat: dict, part: str) -> bool:
+    """Whether a catalogue style has a part confirmed: its construction key of that name, else its top-level field
+    (such as "shoulder"). A missing, null or TODO value, or a dict part (a zip) whose type is TODO, is not."""
     con = cat.get("construction") or {}
-    value = con[needs] if needs in con else cat.get(needs)
+    value = con[part] if part in con else cat.get(part)
     if isinstance(value, dict):
         value = value.get("type")
     return not is_missing(value)

@@ -12,8 +12,8 @@ import re
 
 from .compile import ROOT, CompileError, compile_spec, is_missing, load_json, ref_roles, resolve_colour
 from .designs import all_designs, design_for
-from .garments import (catalogues, fill_words, kind_of, load_catalogue, technique, weight_key, weight_options,
-                       weight_token, weight_value)
+from .garments import (catalogues, fill_words, kind_of, load_catalogue, part_confirmed, technique, weight_key,
+                       weight_options, weight_token, weight_value)
 
 NO_TEXT, NO_OTHER_TEXT = "text or logos", "any other text or logos"
 ANY_SHOULDER = "the shoulder seams"  # a recipe's style-neutral item, made exact by the catalogue's shoulder
@@ -71,11 +71,16 @@ def _avoid(items: list[str], decorated: bool) -> list[str]:
     return [NO_OTHER_TEXT if decorated and x == NO_TEXT else x for x in items]
 
 
-def _must_show(recipe: dict, cat: dict) -> list[str]:
+def _must_show(recipe: dict, cat: dict, kind: dict) -> list[str]:
     """The recipe's must-show items plus the catalogue's shoulder seams ("dropped shoulder seams"), in place of a
     generic "the shoulder seams" item, so a final draws the style's own shoulder (final review I1b). Nothing is
-    added while the shoulder is unset (TODO), or on a recipe whose framing leaves the shoulders out."""
-    must = list(recipe["must_show"])
+    added while the shoulder is unset (TODO), or on a recipe whose framing leaves the shoulders out.
+
+    An item the kind ties to a construction part (brand/garment_kinds.json must_show_parts: "the front closure" ->
+    closure) is left out while the style has that part unconfirmed (garments.part_confirmed), as prompt_gaps leaves
+    the part itself out: asking to see it would invite the model to invent one, and the check would look for it."""
+    parts = kind.get("must_show_parts") or {}
+    must = [m for m in recipe["must_show"] if m not in parts or part_confirmed(cat, parts[m])]
     shoulder = cat.get("shoulder")
     if is_missing(shoulder) or not recipe.get("shows_shoulders", True):
         return must
@@ -198,7 +203,7 @@ def build_spec(answers: dict, creative: dict | None = None) -> dict:
             "lighting": lighting,
             "background": background,
             "model": model,
-            "must_show": _must_show(recipe, cat),
+            "must_show": _must_show(recipe, cat, kind),
             "avoid": _avoid(recipe["avoid"], _decorated(answers)),
         },
     }

@@ -36,5 +36,5 @@ The limits (two repairs per render, two regenerations per shot, one repair for l
 
 - Passing a render because the colour passed. The script cannot see construction details, hands or faces; you can.
 - Several fixes in one repair. One code per repair; QA again after each.
-- Judging colour from a crop of the lit side. Trust the whole-garment measurement; if it looks wrong, check the mask in `out/cache/masks/`.
+- Judging colour from a crop of the lit side. Trust the whole-garment measurement; if it looks wrong, draw the garment outline vision returned (polygons in `out/cache/masks/<image stem>.json`; the mask is cut from it on every check) over the image and see what was measured.
 - A shot with a logo: also run verify-logos before the verdict.

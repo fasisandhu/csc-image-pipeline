@@ -100,6 +100,7 @@ def polygon_mask(shape: tuple[int, int], polygons: list[list[list[int]]]) -> np.
 
 
 BACKDROP_DE = 10.0  # ΔE76 from the backdrop under which a pixel is backdrop, for a garment well away from its colour
+BACKDROP_FLOOR = 4.0  # a garment's median ΔE76 under which it can't be told from the border: the outline is trusted
 OUTLINE_EDGE = 0.03  # share of the image's shorter side kept clear of the outline's edge when reading the garment
 
 
@@ -107,14 +108,19 @@ def trim_outline(parts: np.ndarray, rgb: np.ndarray) -> np.ndarray:
     """The vision outline minus the backdrop it overshoots onto or encloses. A pixel is backdrop when it sits closer to
     the backdrop than halfway to the garment's median colour (read away from the outline's edge), and never when it is
     BACKDROP_DE or more from it. So a dark garment is trimmed at BACKDROP_DE, and a light one (cream, white), whose
-    whole body can sit within BACKDROP_DE of a light studio backdrop, keeps its inside."""
+    whole body can sit within BACKDROP_DE of a light studio backdrop, keeps its inside. A garment under BACKDROP_FLOOR
+    from the border colour keeps its whole outline: the border is the garment itself (a decoration close-up filled
+    with fabric) or matches it, and nothing can be cut by colour."""
     dist = backdrop_distance(rgb)
     k = max(1, int(min(parts.shape) * OUTLINE_EDGE))
     core = cv2.erode(parts, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1)))[::4, ::4] > 0
     garment = core if core.any() else parts[::4, ::4] > 0
-    threshold = min(BACKDROP_DE, float(np.median(dist[garment])) / 2) if garment.any() else BACKDROP_DE
-    keep = cv2.resize(np.where(dist > threshold, 255, 0).astype(np.uint8), (parts.shape[1], parts.shape[0]),
-                      interpolation=cv2.INTER_NEAREST)
+    keep = np.full(dist.shape, 255, np.uint8)
+    if garment.any():
+        garment_de = float(np.median(dist[garment]))
+        if garment_de >= BACKDROP_FLOOR:
+            keep = np.where(dist > min(BACKDROP_DE, garment_de / 2), 255, 0).astype(np.uint8)
+    keep = cv2.resize(keep, (parts.shape[1], parts.shape[0]), interpolation=cv2.INTER_NEAREST)
     return cv2.morphologyEx(cv2.bitwise_and(parts, keep), cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
 
 
@@ -160,8 +166,9 @@ def garment_mask(image: str | Path, on_model: bool) -> tuple[np.ndarray, str]:
             raise
         return packshot_mask(rgb), "background (budget fallback)"
     polygons = [[[int(x), int(y)] for x, y in i["polygon"]] for i in res.data if i.get("polygon")]
-    MASK_CACHE.mkdir(parents=True, exist_ok=True)
-    cached.write_text(json.dumps({"polygons": polygons}), encoding="utf-8")
+    if polygons:  # vision found nothing: the next check asks again rather than reading an empty outline for good
+        MASK_CACHE.mkdir(parents=True, exist_ok=True)
+        cached.write_text(json.dumps({"polygons": polygons}), encoding="utf-8")
     return trim_outline(polygon_mask(rgb.shape[:2], polygons), rgb), "vision"
 
 

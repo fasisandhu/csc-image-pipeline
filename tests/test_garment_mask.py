@@ -138,3 +138,32 @@ def test_the_outline_is_cached_and_an_old_cut_mask_is_ignored(fake_vision, tmp_p
     again, source = qa.garment_mask(image, on_model=False)
     assert source == "vision (cached)" and _FakeVision.calls == 1
     assert np.array_equal(first, again)
+
+
+def test_a_close_up_whose_frame_is_all_fabric_measures_the_fabric(fake_vision, tmp_path):
+    """decoration-closeup (brand/recipes.json): the fabric fills the frame, so the image border is the garment, not a
+    backdrop. The outline is trusted, and the colour check reads the fabric around the decoration."""
+    rng = np.random.default_rng(7)
+    img = NAVY + rng.normal(0, 2.5, (H, W, 3)) + np.linspace(-4, 4, W)[None, :, None]  # knit grain, soft light falloff
+    yy, xx = np.mgrid[:H, :W]
+    img[(yy - H / 2) ** 2 + (xx - W / 2) ** 2 < 55 ** 2] = CREAM  # the decoration, about 7% of the frame
+    path = tmp_path / "zz-test-navy-closeup.png"
+    Image.fromarray(img.clip(0, 255).astype(np.uint8)).save(path)
+    _FakeVision.polygons = [_rect(0, 0, W - 1, H - 1)]
+    res = qa.colour_check(path, "#1F2A44", on_model=False)
+    assert res["result"] == "pass", res
+    assert res["mask_fraction"] > 0.85, res
+
+
+def test_a_near_white_garment_on_a_light_backdrop_is_whole(fake_vision, tmp_path):
+    mask, _ = qa.garment_mask(_packshot(tmp_path, np.array((244, 244, 244), float), "near-white"), on_model=False)
+    garment, ring, _ = _regions(6)
+    assert _share(mask, garment) > 0.9
+
+
+def test_an_empty_outline_is_not_cached(fake_vision, tmp_path):
+    """Vision found nothing: the check fails on a too-small mask, and the next check asks vision again."""
+    _FakeVision.polygons = []
+    image = _packshot(tmp_path, NAVY, "navy-empty")
+    assert qa.colour_check(image, "#1F2A44", on_model=False)["reason"] == "garment mask too small"
+    assert not qa.mask_cache(image).exists()
